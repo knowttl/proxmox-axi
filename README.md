@@ -639,7 +639,7 @@ Policy and data sources:
 
 ### Tests
 
-`pnpm test` runs native and offline tests only, including rejection of an explicitly requested hosted journey with missing fixture inputs.
+After any required [Docker image build](#acceptance-checks), `pnpm test` runs offline, including rejection of an explicitly requested hosted journey with missing fixture inputs.
 The package-contract test packs and installs the tarball offline, checks its file list and CLI bin entry, runs `--help` and `--version`, and imports the modules and JSON artifacts consumed by Artium.
 It also runs the package admission and coexistence checks described above and, on Linux, the native configuration and journal journeys.
 It requires npm, pnpm and tar, with both the owned package's and sealed baseline's production dependencies already available in the local pnpm store.
@@ -662,6 +662,7 @@ It uses real loopback HTTPS and synthetic credentials inside a Linux network nam
 Otherwise it uses `docker run --network none` with an image built once from `scripts/netns.Dockerfile`, mounting only the checkout, its Git directory, the pack and output directories, the pnpm store and metadata cache, and any selected Artium fixture.
 An external connection must fail with `ENETUNREACH` before any product journey runs, and `result.json` records the mechanism as `network.isolation`.
 The unshare path requires iproute2 and OpenSSL; the Docker path requires an x64 host and a Docker daemon the current user can reach.
+If the isolation image is missing, Docker needs network access to fetch the Ubuntu base image and packages, Node, and pnpm during the build.
 Without either, the check fails with `Loopback-only network namespace unavailable` and the reason.
 The matching `pnpm test` scenarios report that reason as a skip unless `PROXMOX_AXI_TEST_REQUIRE_NETNS=1` is set, which the no-mistakes test step sets so a missing tier fails instead.
 Package installation runs offline; see [Tests](#tests) for the required cached dependencies.

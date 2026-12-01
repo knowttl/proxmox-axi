@@ -9,7 +9,7 @@ import { createServer } from 'node:https'
 import { createConnection } from 'node:net'
 import { homedir, networkInterfaces } from 'node:os'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { decode } from '@toon-format/toon'
 import { verifyHostRuntime } from './host-identity.ts'
@@ -788,7 +788,7 @@ try {
     const prepared = await preparePackage(values, values['--out'], scratch)
     await save(join(scratch, 'prepared.json'), prepared)
     const parentNamespace = await readlink('/proc/self/ns/net')
-    const store = dirname(await checked('pnpm', ['store', 'path']))
+    const store = await checked('pnpm', ['store', 'path'])
     const configuredCache = await checked('pnpm', ['config', 'get', 'cache-dir'])
     const cache = configuredCache === 'undefined' ? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'pnpm') : configuredCache
     const tier = isolatedNode([fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
