@@ -17,14 +17,21 @@ Tests are never required first; a change is verified end to end against the beha
 Exempt: validation-boundary tests, contract tests against an agreed schema or recording, and regression tests that cite the bug they reproduce.
 <!-- END canonical test-quality rules -->
 
+## Test execution
+
 The build is offline: tests use fakes only and never contact a real Proxmox node or cluster or use real credentials.
 
+`pnpm test` clears `.test-build` before compiling, then runs test files concurrently using Node's default concurrency.
+Each `test/acceptance-*.test.mts` file registers the scenarios for its filename's group from `test/acceptance.mts`.
+After the concurrent files pass, the `test/*.wall-clock.ts` files run serially for checks that must retain tight real-time bounds.
+Cases that need real time to expire without traffic can run concurrently with generous upper bounds.
+
 Acceptance request deadlines use child-process transport duration, separately from the bounded process watchdog.
-The trickled request fixture advances the virtual clock in `scripts/test-clock.ts` after the CLI receives each response byte.
-The standalone bounded task wait advances the same clock by its requested polling delay.
-The standalone #25 duplex progress, lifetime, and byte quota cases advance the same clock after the CLI receives each progress byte.
-Other acceptance request cases, including the stalled request, use real time.
-A test that depends on a tight elapsed-time bound while the process receives traffic must use the virtual clock or live in a `test/*.wall-clock.ts` file, which runs serially after the concurrent test files.
-Tests that wait for a limit to expire without traffic can use real time with a generous upper bound.
 Persistent packaged sessions rearm that watchdog per command; missing responses identify the case, channel and child state without including inputs or payloads.
+
+The acceptance-only preload in `scripts/test-clock.ts` virtualizes time in selected standalone CLI invocations.
+The trickled request and #25 duplex progress, lifetime, and byte quota fixtures send each progress byte separately, then advance the clock after the CLI reports receipt and wait for it to acknowledge the advance before sending the next byte.
+The bounded task wait advances the clock by its polling delay.
+The stalled request, stalled peer, idle check without traffic, duplex previews, and hosted journeys use real time.
+
 Fixtures for out-of-order journal outcomes warm independent public CLI sessions before holding an older HTTP response and release it after the newer public result, before waiting for process exit.
