@@ -410,11 +410,12 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       const before = ledger.length
       const diagnostics = join(scratch, 'transport.jsonl')
       await writeFile(diagnostics, '')
-      const invocation = ['--import', fileURLToPath(new URL('./transport-observer.ts', import.meta.url)), entry, ...args]
+      const trickle = typeof vendor !== 'function' && vendor.trickle
+      const invocation = [...(trickle ? ['--import', fileURLToPath(new URL('./test-clock.ts', import.meta.url))] : []), '--import', fileURLToPath(new URL('./transport-observer.ts', import.meta.url)), entry, ...args]
       const start = performance.now()
       if (entry !== executable) await verifyHostRuntime(hostInput!.fixture)
       const actual = await command(process.execPath, invocation,
-        { env: { ...environment, PROXMOX_AXI_TEST_DIAGNOSTICS: diagnostics }, cwd: scratch })
+        { env: { ...environment, PROXMOX_AXI_TEST_DIAGNOSTICS: diagnostics, ...(trickle ? { PROXMOX_AXI_TEST_CLOCK_STEP_MS: '100' } : {}) }, cwd: scratch })
       const record: CaseRecord = { id, hosted: entry !== executable, status: 'fail', expected, actual: { exitCode: actual.code, requests: ledger.length - before },
         invocation: { executable: process.execPath, args: invocation.map(publicText) }, elapsedMs: Math.round(performance.now() - start),
         transportDiagnostics: (await readFile(diagnostics, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line)) }

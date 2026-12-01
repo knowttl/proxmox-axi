@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { createServer } from 'node:https'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { gzipSync } from 'node:zlib'
@@ -117,8 +118,8 @@ export async function exerciseStreamJourney(options: Journey) {
     const accept = createHash('sha1').update(String(request.headers['sec-websocket-key']) + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: binary\r\n\r\n`)
     if (mode === 'slow-peer' || mode === 'stalled-peer' || mode === 'lifetime-peer') {
-      socket.write(Buffer.from([0x82, 6]))
-      let remaining = 6
+      let remaining = mode === 'lifetime-peer' ? 125 : 6
+      socket.write(Buffer.from([0x82, remaining]))
       const progress = setInterval(() => {
         socket.write(Buffer.from([remaining--]))
         if (remaining === 0) clearInterval(progress)
@@ -162,7 +163,8 @@ export async function exerciseStreamJourney(options: Journey) {
     active = `${options.task}/${id}`
     if (options.hosted) await options.hosted.limits(Number(extra.PROXMOX_AXI_TRANSFER_BYTES ?? 8 * 1024 ** 3), Number(extra.PROXMOX_AXI_DUPLEX_IDLE_MS ?? 30000))
     const streaming = ['transfer', 'duplex'].includes(args[0]!)
-    const invocation = [options.executable, ...(options.hosted ? streaming ? ['proxmox-axi', 'stream', '--'] : ['proxmox-axi'] : []), ...args, '--format', 'json']
+    const clock = extra.PROXMOX_AXI_TEST_CLOCK_STEP_MS ? ['--import', fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './test-clock.ts' : './test-clock.js', import.meta.url))] : []
+    const invocation = [...clock, options.executable, ...(options.hosted ? streaming ? ['proxmox-axi', 'stream', '--'] : ['proxmox-axi'] : []), ...args, '--format', 'json']
     const child = spawn(process.execPath, invocation, {
       env: { ...(options.hosted ? options.env : env), PROXMOX_AXI_STREAM_FD: '3', PROXMOX_AXI_RESULT_FD: '4', ...extra }, stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], timeout: 15000,
     })
@@ -310,19 +312,19 @@ export async function exerciseStreamJourney(options: Journey) {
       mode = 'success'
       if (setup !== consolePath && setup !== consolePath.replace('/vncproxy', '/mtunnel')) continue
       if (!options.hosted && setup === consolePath) {
-        const limits = { PROXMOX_AXI_DUPLEX_IDLE_MS: '1000' }
+        const limits = { PROXMOX_AXI_DUPLEX_IDLE_MS: '1000' }, clocked = { ...limits, PROXMOX_AXI_TEST_CLOCK_STEP_MS: '300' }
         const framed = Buffer.concat([prefix, payload])
         for (const progressing of ['slow-caller', 'slow-peer']) {
-          const preview = await run(`#25-${progressing}-preview`, [...args, '--preview'], 0, undefined, limits)
+          const preview = await run(`#25-${progressing}-preview`, [...args, '--preview'], 0, undefined, clocked)
           mode = progressing
-          const result = await run(`#25-${progressing}`, [...args, '--confirm', String(preview.output.confirmation)], 0, progressing === 'slow-caller' ? framed : undefined, limits)
+          const result = await run(`#25-${progressing}`, [...args, '--confirm', String(preview.output.confirmation)], 0, progressing === 'slow-caller' ? framed : undefined, clocked)
           assert.equal((result.output.transfer as { status: string }).status, 'complete', '#25 chunk progress keeps a session active')
           assert.deepEqual(result.bytes, progressing === 'slow-caller' ? framed : Buffer.from([0, 0, 0, 6, 6, 5, 4, 3, 2, 1]), '#25 partial chunks preserve the exact message')
           mode = 'success'
         }
         for (const [bound, extra] of [
           ['stalled-peer', limits],
-          ['lifetime-peer', { ...limits, PROXMOX_AXI_DUPLEX_MS: '1000' }],
+          ['lifetime-peer', { ...clocked, PROXMOX_AXI_DUPLEX_MS: '1000' }],
           ['slow-peer', { ...limits, PROXMOX_AXI_DUPLEX_BYTES: '3' }],
         ] as const) {
           const preview = await run(`#25-${bound}-bound-preview`, [...args, '--preview'], 0, undefined, extra)

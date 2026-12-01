@@ -163,7 +163,8 @@ export async function exerciseWriteJourney(options: Journey): Promise<void> {
     activeIntent = confirmationIndex < 0 ? undefined : args[confirmationIndex + 1]?.split('.')[0]
     const before = mutationCount
     const started = performance.now()
-    const result = await options.command(process.execPath, [executable, ...(options.hosted ? ['proxmox-axi'] : []), ...args, '--format', 'json'], { env: environment })
+    const clock = environment.PROXMOX_AXI_TEST_CLOCK_STEP_MS ? ['--import', fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './test-clock.ts' : './test-clock.js', import.meta.url))] : []
+    const result = await options.command(process.execPath, [...clock, executable, ...(options.hosted ? ['proxmox-axi'] : []), ...args, '--format', 'json'], { env: environment })
     transcripts.push(`case: ${id}\nexit: ${result.code}\nstdout:\n${result.stdout}stderr:\n${result.stderr}`)
     assert.equal(result.code, expected.code ?? 0, `${id}: ${result.stdout}${result.stderr}`)
     const value = (result.stdout.startsWith('{') ? JSON.parse(result.stdout) : decode(result.stdout)) as Record<string, any>
@@ -415,7 +416,8 @@ export async function exerciseWriteJourney(options: Journey): Promise<void> {
       await invoke('AC-ASYNC/killed-journal-writer-restarts', ['task', 'status', ...taskArgs], { status: 'running' })
     }
     await invoke('AC-ASYNC/running', ['task', 'status', ...taskArgs], { status: 'running' })
-    const waiting = await invoke('AC-ASYNC/wait-bounded', ['task', 'wait', ...taskArgs, '--wait-ms', '1000'], { status: 'running' })
+    const waiting = await invoke('AC-ASYNC/wait-bounded', ['task', 'wait', ...taskArgs, '--wait-ms', '1000'], { status: 'running' },
+      options.hosted ? options.env : { ...env, PROXMOX_AXI_TEST_CLOCK_STEP_MS: '250' })
     assert.equal(waiting.wait, 'deadline-reached')
     mode = 'task-completes'
     const completed = await invoke('AC-ASYNC/success', ['task', 'wait', ...taskArgs], { status: 'success' })

@@ -7,5 +7,5 @@
     "allowImportingTsExtensions": false,
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["test/*.ts", "scripts/auth-clock.ts", "scripts/journal-lock-crash.ts"]
+  "include": ["test/*.ts", "scripts/auth-clock.ts", "scripts/journal-lock-crash.ts", "scripts/test-clock.ts"]
 }

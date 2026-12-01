@@ -20,5 +20,7 @@ Exempt: validation-boundary tests, contract tests against an agreed schema or re
 The build is offline: tests use fakes only and never contact a real Proxmox node or cluster or use real credentials.
 
 Acceptance request deadlines use child-process transport duration, separately from the bounded process watchdog.
+That duration is read from the virtual clock in `scripts/test-clock.ts`, which advances by a fixed step for each chunk the CLI process receives.
+A test whose result depends on elapsed real time must use that virtual clock or live in a `test/*.wall-clock.ts` file, which runs serially after the concurrent test files.
 Persistent packaged sessions rearm that watchdog per command; missing responses identify the case, channel and child state without including inputs or payloads.
 Fixtures for out-of-order journal outcomes warm independent public CLI sessions before holding an older HTTP response and release it after the newer public result, before waiting for process exit.
