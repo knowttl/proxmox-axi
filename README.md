@@ -657,9 +657,13 @@ The retained captures and their provenance are described in `evidence/README.md`
 ### Acceptance checks
 
 The public acceptance entry installs a packed tarball into an isolated consumer and executes its exact binary alongside a competing same-name executable.
-It uses real loopback HTTPS and synthetic credentials inside a Linux user/network namespace containing only loopback.
-An external connection must fail with `ENETUNREACH` before any product journey runs.
-Linux user/network namespaces, iproute2 and OpenSSL are required, and missing isolation fails the check.
+It uses real loopback HTTPS and synthetic credentials inside a Linux network namespace containing only loopback.
+`scripts/netns.ts` creates that namespace with `unshare --user --map-root-user --net` when the host allows unprivileged user namespaces.
+Otherwise it uses `docker run --network none` with an image built once from `scripts/netns.Dockerfile`, mounting only the checkout, its Git directory, the pack and output directories, the pnpm store and metadata cache, and any selected Artium fixture.
+An external connection must fail with `ENETUNREACH` before any product journey runs, and `result.json` records the mechanism as `network.isolation`.
+The unshare path requires iproute2 and OpenSSL; the Docker path requires an x64 host and a Docker daemon the current user can reach.
+Without either, the check fails with `Loopback-only network namespace unavailable` and the reason.
+The matching `pnpm test` scenarios report that reason as a skip unless `PROXMOX_AXI_TEST_REQUIRE_NETNS=1` is set, which the no-mistakes test step sets so a missing tier fails instead.
 Package installation runs offline; see [Tests](#tests) for the required cached dependencies.
 
 ```sh
