@@ -417,12 +417,15 @@ export async function exerciseWriteJourney(options: Journey): Promise<void> {
     }
     await invoke('AC-ASYNC/running', ['task', 'status', ...taskArgs], { status: 'running' })
     const waitCase = 'AC-ASYNC/wait-bounded'
+    const firstWaitRow = ledger.length
     const waiting = await invoke(waitCase, ['task', 'wait', ...taskArgs, '--wait-ms', '1000'], { status: 'running' },
       options.hosted ? options.env : { ...env, PROXMOX_AXI_TEST_CLOCK_STEP_MS: '250' })
     assert.equal(waiting.wait, 'deadline-reached')
-    const polls = ledger.filter(row => row.case === waitCase && row.method === 'GET' && typeof row.path === 'string' &&
-      decodeURIComponent(row.path) === `/api2/json/nodes/pve-test/tasks/${upid}/status`)
-    assert.ok(polls.length >= 2, `${waitCase}: expected at least two task status reads before the deadline`)
+    if (!options.hosted) {
+      const polls = ledger.slice(firstWaitRow).filter(row => row.case === waitCase && row.method === 'GET' && typeof row.path === 'string' &&
+        decodeURIComponent(row.path) === `/api2/json/nodes/pve-test/tasks/${upid}/status`)
+      assert.ok(polls.length >= 2, `${waitCase}: expected at least two task status reads before the deadline`)
+    }
     mode = 'task-completes'
     const completed = await invoke('AC-ASYNC/success', ['task', 'wait', ...taskArgs], { status: 'success' })
     assert.equal(completed.data.processState, 'stopped')
