@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 function failure(executable: string, args: string[], input?: Buffer): string | undefined {
   const result = spawnSync(executable, args, { input, encoding: 'utf8', stdio: ['pipe', 'pipe', input ? 'inherit' : 'pipe'] })
   if (result.status === 0) return undefined
-  return result.error?.message ?? (result.stderr.trim().split('\n').at(-1) || `${executable} exited with status ${result.status}`)
+  return result.error?.message ?? (result.stderr?.trim().split('\n').at(-1) || `${executable} exited with status ${result.status}`)
 }
 
 export function isolatedNode(args: string[], options: { mounts: string[], env: Record<string, string> }): IsolatedNode {

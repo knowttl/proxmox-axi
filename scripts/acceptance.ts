@@ -9,7 +9,7 @@ import { createServer } from 'node:https'
 import { createConnection } from 'node:net'
 import { homedir, networkInterfaces } from 'node:os'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { decode } from '@toon-format/toon'
 import { verifyHostRuntime } from './host-identity.ts'
@@ -182,12 +182,7 @@ function hostMessage(child: ChildProcess, event: string): Promise<HostEvent> {
   })
 }
 
-function assertOutputOutsideSource(out: string) {
-  const outputRelative = relative(root, out)
-  assert.ok(outputRelative === '..' || outputRelative.startsWith(`..${sep}`) || isAbsolute(outputRelative), '--out must be outside the source tree')
-}
-
-async function selection(args: string[]): Promise<Selection> {
+function selection(args: string[]): Selection {
   const values: Record<string, string | boolean> = {}
   for (let index = 0; index < args.length; index++) {
     const key = args[index]!
@@ -208,10 +203,8 @@ async function selection(args: string[]): Promise<Selection> {
   assert.equal(selected['--network'], 'fake-only', 'Only fake-only networking is permitted')
   assert.ok(['standalone', 'both'].includes(selected['--through']), 'Select --through standalone or both')
   for (const key of ['--pack', '--out'] as const) assert.ok(selected[key] && isAbsolute(selected[key]), `${key} must be absolute`)
-  const out = selected['--out']
-  assertOutputOutsideSource(out)
-  selected['--out'] = join(await realpath(dirname(out)), basename(out))
-  assertOutputOutsideSource(selected['--out'])
+  const outputRelative = relative(root, selected['--out'])
+  assert.ok(outputRelative === '..' || outputRelative.startsWith(`..${sep}`) || isAbsolute(outputRelative), '--out must be outside the source tree')
   return selected
 }
 
@@ -787,8 +780,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
 let scratch: string | undefined
 let values: Selection | undefined
 try {
-  const args = process.argv.slice(2)
-  values = await selection(args)
+  values = selection(process.argv.slice(2))
   if (!process.env.PROXMOX_AXI_ACCEPTANCE_NETNS) {
     // Install dependencies before denying network access to the product journeys.
     await mkdir(values['--out'], { recursive: false, mode: 0o700 })
@@ -799,9 +791,8 @@ try {
     const store = dirname(await checked('pnpm', ['store', 'path']))
     const configuredCache = await checked('pnpm', ['config', 'get', 'cache-dir'])
     const cache = configuredCache === 'undefined' ? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'pnpm') : configuredCache
-    args[args.indexOf('--out') + 1] = values['--out']
-    const tier = isolatedNode([fileURLToPath(import.meta.url), ...args], {
-      mounts: [root, await checked('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']), values['--pack'], values['--out'], store, cache,
+    const tier = isolatedNode([fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+      mounts: [root, await checked('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']), values['--pack'], values['--out'], await realpath(values['--out']), store, cache,
         ...(prepared.hostInput ? [prepared.hostInput.fixture] : [])],
       env: { PROXMOX_AXI_ACCEPTANCE_NETNS: parentNamespace, PROXMOX_AXI_ACCEPTANCE_SCRATCH: scratch, npm_config_store_dir: store, npm_config_cache_dir: cache } })
     if ('unavailable' in tier) throw new Error(`Loopback-only network namespace unavailable: ${tier.unavailable}`)
