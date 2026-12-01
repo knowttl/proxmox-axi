@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { on } from 'node:events'
 import { createServer } from 'node:https'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -49,6 +50,7 @@ export async function exerciseStreamJourney(options: Journey) {
   await writeFile(file, image, { mode: 0o600 })
   let mode = 'success', active = '', uploadDigest = '', uploads = 0
   let cancelCurrent = () => {}
+  let driveCurrent: ((peer: Socket, handshakeBytes: number) => void) | undefined
   let peerClosed = Promise.resolve()
   const peers = new Set<Duplex>()
   const sockets = new Set<Duplex>()
@@ -116,17 +118,11 @@ export async function exerciseStreamJourney(options: Journey) {
     assert.ok(url.searchParams.get(url.pathname.endsWith('/mtunnelwebsocket') ? 'ticket' : 'vncticket') === privateTicket, 'Fake vendor requires the ticket from protected setup')
     assert.equal(url.searchParams.get(url.pathname.endsWith('/mtunnelwebsocket') ? 'socket' : 'port'), url.pathname.endsWith('/mtunnelwebsocket') ? '/run/pve/migrate-test.sock' : '5900')
     const accept = createHash('sha1').update(String(request.headers['sec-websocket-key']) + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: binary\r\n\r\n`)
-    if (mode === 'slow-peer' || mode === 'stalled-peer' || mode === 'lifetime-peer') {
-      let remaining = mode === 'lifetime-peer' ? 125 : 6
-      socket.write(Buffer.from([0x82, remaining]))
-      const progress = setInterval(() => {
-        socket.write(Buffer.from([remaining--]))
-        if (remaining === 0) clearInterval(progress)
-      }, 300)
-      if (mode === 'stalled-peer') clearInterval(progress)
-      socket.once('close', () => clearInterval(progress))
-    }
+    const handshake = Buffer.from(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: binary\r\n\r\n`)
+    socket.write(handshake)
+    if (driveCurrent) driveCurrent(socket as Socket, handshake.length)
+    else if (mode === 'stalled-peer') socket.write(Buffer.from([0x82, 6]))
+    else if (mode === 'slow-peer') socket.write(Buffer.from([0x82, 6, 6, 5, 4, 3, 2, 1]))
     let pending = head
     socket.on('data', chunk => {
       if (mode === 'cancel') { cancelCurrent(); return }
@@ -159,14 +155,15 @@ export async function exerciseStreamJourney(options: Journey) {
   const env = { ...options.env, PROXMOX_AXI_CONFIG: config, PROXMOX_AXI_PROFILE: 'stream', STREAM_TOKEN: 'CANARY-S5-auth', PROXMOX_AXI_STREAM_FD: '3', PROXMOX_AXI_RESULT_FD: '4',
     XDG_STATE_HOME: join(directory, 'state') }
   if (options.hosted) await options.hosted.configure(origin, [operation(uploadPath), operation('/nodes/{node}/execute'), ...setupPaths.map(operation), ...spicePaths.map(operation)])
-  const run = async (id: string, args: string[], expected: number | null, input?: Buffer, extra: Record<string, string> = {}) => {
+  const run = async (id: string, args: string[], expected: number | null, input?: Buffer, extra: Record<string, string> = {}, driven = false) => {
     active = `${options.task}/${id}`
     if (options.hosted) await options.hosted.limits(Number(extra.PROXMOX_AXI_TRANSFER_BYTES ?? 8 * 1024 ** 3), Number(extra.PROXMOX_AXI_DUPLEX_IDLE_MS ?? 30000))
     const streaming = ['transfer', 'duplex'].includes(args[0]!)
-    const clock = extra.PROXMOX_AXI_TEST_CLOCK_STEP_MS ? ['--import', fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './test-clock.ts' : './test-clock.js', import.meta.url))] : []
+    const clock = driven ? ['--import', fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './test-clock.ts' : './test-clock.js', import.meta.url))] : []
     const invocation = [...clock, options.executable, ...(options.hosted ? streaming ? ['proxmox-axi', 'stream', '--'] : ['proxmox-axi'] : []), ...args, '--format', 'json']
     const child = spawn(process.execPath, invocation, {
-      env: { ...(options.hosted ? options.env : env), PROXMOX_AXI_STREAM_FD: '3', PROXMOX_AXI_RESULT_FD: '4', ...extra }, stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], timeout: 15000,
+      env: { ...(options.hosted ? options.env : env), PROXMOX_AXI_STREAM_FD: '3', PROXMOX_AXI_RESULT_FD: '4', ...extra },
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe', ...(driven ? ['ipc' as const] : [])], timeout: 15000,
     })
     const stream = child.stdio[3] as Socket
     cancelCurrent = () => { child.kill('SIGTERM') }
@@ -177,16 +174,45 @@ export async function exerciseStreamJourney(options: Journey) {
     if (mode === 'slow-peer') stream.once('data', () => stream.end())
     stream.on('error', () => {})
     child.stdout!.on('data', chunk => stdout.push(chunk)); child.stderr!.on('data', chunk => stderr.push(chunk))
-    if (input && mode === 'slow-caller') {
-      stream.write(input.subarray(0, 4))
-      let offset = 4
-      const progress = setInterval(() => {
-        stream.write(input.subarray(offset, ++offset))
-        if (offset === input.length) { clearInterval(progress); stream.end() }
-      }, 300)
-      child.once('close', () => clearInterval(progress))
-    } else if (input) stream.end(input)
-    const code = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', code => { driveCurrent = undefined; resolve(code) })
+      if (!driven) {
+        if (input) stream.end(input)
+        return
+      }
+      const messages = on(child, 'message', { close: ['disconnect'] })
+      const waitFor = async (matches: (message: { port?: number, received?: number, advanced?: boolean }) => boolean) => {
+        for (;;) {
+          const { value, done } = await messages.next()
+          if (done) return false
+          if (matches(value[0])) return true
+        }
+      }
+      const waitForBytes = (port: number | undefined, bytes: number) =>
+        waitFor(message => message.port === port && (message.received ?? 0) >= bytes)
+      const drive = async (peer: Socket, handshakeBytes: number) => {
+        const peerPort = peer.remotePort
+        if (!await waitForBytes(peerPort, handshakeBytes)) return
+        const target = input ? stream : peer
+        const port = input ? undefined : peerPort
+        const size = mode === 'lifetime-peer' ? 125 : 6
+        const prefix = input ? input.subarray(0, 4) : Buffer.from([0x82, size])
+        const payload = input ? input.subarray(4) : Buffer.from(Array.from({ length: size }, (_, index) => size - index))
+        let received = (input ? 0 : handshakeBytes) + prefix.length
+        target.write(prefix)
+        if (!await waitForBytes(port, received)) return
+        for (const byte of payload) {
+          if (target.destroyed) return
+          target.write(Buffer.from([byte]))
+          if (!await waitForBytes(port, ++received) || !child.connected) return
+          child.send({ advanceMs: 300 }, () => {})
+          if (!await waitFor(message => message.advanced === true)) return
+        }
+        if (input) stream.end()
+      }
+      driveCurrent = (peer, handshakeBytes) => { void drive(peer, handshakeBytes).catch(reject) }
+    })
     const text = Buffer.concat(stdout).toString(), errors = Buffer.concat(stderr).toString()
     for (const secret of [privateTicket, spiceSecret]) assert.ok(!text.includes(secret) && !errors.includes(secret), 'Setup secrets stay private')
     assert.equal(code, expected, text + errors)
@@ -312,24 +338,24 @@ export async function exerciseStreamJourney(options: Journey) {
       mode = 'success'
       if (setup !== consolePath && setup !== consolePath.replace('/vncproxy', '/mtunnel')) continue
       if (!options.hosted && setup === consolePath) {
-        const limits = { PROXMOX_AXI_DUPLEX_IDLE_MS: '1000' }, clocked = { ...limits, PROXMOX_AXI_TEST_CLOCK_STEP_MS: '300' }
+        const limits = { PROXMOX_AXI_DUPLEX_IDLE_MS: '1000' }
         const framed = Buffer.concat([prefix, payload])
         for (const progressing of ['slow-caller', 'slow-peer']) {
-          const preview = await run(`#25-${progressing}-preview`, [...args, '--preview'], 0, undefined, clocked)
+          const preview = await run(`#25-${progressing}-preview`, [...args, '--preview'], 0, undefined, limits)
           mode = progressing
-          const result = await run(`#25-${progressing}`, [...args, '--confirm', String(preview.output.confirmation)], 0, progressing === 'slow-caller' ? framed : undefined, clocked)
+          const result = await run(`#25-${progressing}`, [...args, '--confirm', String(preview.output.confirmation)], 0, progressing === 'slow-caller' ? framed : undefined, limits, true)
           assert.equal((result.output.transfer as { status: string }).status, 'complete', '#25 chunk progress keeps a session active')
           assert.deepEqual(result.bytes, progressing === 'slow-caller' ? framed : Buffer.from([0, 0, 0, 6, 6, 5, 4, 3, 2, 1]), '#25 partial chunks preserve the exact message')
           mode = 'success'
         }
         for (const [bound, extra] of [
           ['stalled-peer', limits],
-          ['lifetime-peer', { ...clocked, PROXMOX_AXI_DUPLEX_MS: '1000' }],
+          ['lifetime-peer', { ...limits, PROXMOX_AXI_DUPLEX_MS: '1000' }],
           ['slow-peer', { ...limits, PROXMOX_AXI_DUPLEX_BYTES: '3' }],
         ] as const) {
           const preview = await run(`#25-${bound}-bound-preview`, [...args, '--preview'], 0, undefined, extra)
           mode = bound
-          const result = await run(`#25-${bound}-bound`, [...args, '--confirm', String(preview.output.confirmation)], 1, undefined, extra)
+          const result = await run(`#25-${bound}-bound`, [...args, '--confirm', String(preview.output.confirmation)], 1, undefined, extra, bound === 'lifetime-peer')
           assert.equal((result.output.error as { code: string }).code, 'WRITE_UNCERTAIN', '#25 stalled, lifetime and quota failures remain uncertain')
           if (bound === 'lifetime-peer') assert.equal(result.bytes.length, 0, '#25 lifetime expiry precedes delivery of the progressing provider frame')
           await peerClosed

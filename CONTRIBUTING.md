@@ -21,6 +21,7 @@ The build is offline: tests use fakes only and never contact a real Proxmox node
 
 Acceptance request deadlines use child-process transport duration, separately from the bounded process watchdog.
 That duration is read from the virtual clock in `scripts/test-clock.ts`, which advances by a fixed step for each chunk the CLI process receives.
-A test whose result depends on elapsed real time must use that virtual clock or live in a `test/*.wall-clock.ts` file, which runs serially after the concurrent test files.
+A test that depends on a tight elapsed-time bound while the process receives traffic must use the virtual clock or live in a `test/*.wall-clock.ts` file, which runs serially after the concurrent test files.
+Tests that wait for a limit to expire without traffic can use real time with a generous upper bound.
 Persistent packaged sessions rearm that watchdog per command; missing responses identify the case, channel and child state without including inputs or payloads.
 Fixtures for out-of-order journal outcomes warm independent public CLI sessions before holding an older HTTP response and release it after the newer public result, before waiting for process exit.

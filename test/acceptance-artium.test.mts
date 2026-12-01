@@ -1,3 +1,3 @@
 import { registerAcceptance } from './acceptance.mts'
 
-registerAcceptance('artium')
+registerAcceptance(import.meta.url)

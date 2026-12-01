@@ -1,3 +1,3 @@
 import { registerAcceptance } from './acceptance.mts'
 
-registerAcceptance('private-results')
+registerAcceptance(import.meta.url)

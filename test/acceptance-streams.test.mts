@@ -1,3 +1,3 @@
 import { registerAcceptance } from './acceptance.mts'
 
-registerAcceptance('streams')
+registerAcceptance(import.meta.url)

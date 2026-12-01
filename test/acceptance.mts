@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
@@ -42,7 +42,10 @@ const scenarios = [
     failure: '--through both requires PROXMOX_AXI_ARTIUM_FIXTURE and PROXMOX_AXI_ARTIUM_MANIFEST' },
 ]
 
-export function registerAcceptance(group: string) {
+export function registerAcceptance(wrapper: string) {
+  const file = basename(fileURLToPath(wrapper))
+  const group = /^acceptance-([a-z-]+)\.test\.mts$/.exec(file)?.[1]
+  assert.ok(group, `Invalid acceptance wrapper filename: ${file}`)
   for (const name of new Set(scenarios.map(scenario => scenario.group))) {
     assert.ok(existsSync(new URL(`./acceptance-${name}.test.mts`, import.meta.url)), `Acceptance group ${name} has no test file`)
   }

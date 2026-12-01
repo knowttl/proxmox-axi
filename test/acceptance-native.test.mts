@@ -1,3 +1,3 @@
 import { registerAcceptance } from './acceptance.mts'
 
-registerAcceptance('native')
+registerAcceptance(import.meta.url)

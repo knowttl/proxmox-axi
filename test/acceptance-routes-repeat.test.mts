@@ -1,3 +1,3 @@
 import { registerAcceptance } from './acceptance.mts'
 
-registerAcceptance('routes-repeat')
+registerAcceptance(import.meta.url)
