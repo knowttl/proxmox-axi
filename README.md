@@ -642,7 +642,8 @@ Policy and data sources:
 `pnpm test` runs package installs and test journeys offline, including rejection of an explicitly requested hosted journey with missing fixture inputs.
 Test files run concurrently, one process per file, and each group of acceptance scenarios has its own `test/acceptance-*.test.mts` file.
 Files named `test/*.wall-clock.ts` hold tests with real elapsed-time limits and run serially after the concurrent files pass.
-The trickled request deadline and standalone bounded task wait load `scripts/test-clock.ts` into the CLI and advance its virtual clock by a fixed step for each received socket chunk.
+The trickled request fixture advances the virtual clock in `scripts/test-clock.ts` after the CLI receives each response byte.
+The standalone bounded task wait advances the same clock by its requested polling delay.
 For the standalone #25 duplex progress, lifetime, and byte quota cases, the fixture advances the virtual clock after the CLI receives each progress byte.
 Other acceptance request cases, including the stalled request, use real time.
 Acceptance setup may require a [Docker image build](#acceptance-checks) with network access.

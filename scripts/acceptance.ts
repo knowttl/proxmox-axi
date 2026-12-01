@@ -5,6 +5,7 @@ import type fixturePin from '../test/artium-fixture.json'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, X509Certificate } from 'node:crypto'
+import type { ServerResponse } from 'node:http'
 import { createServer } from 'node:https'
 import { createConnection } from 'node:net'
 import { homedir, networkInterfaces } from 'node:os'
@@ -24,7 +25,7 @@ import { verifyPackageAdmission } from './package-admission.ts'
 import { assertRequestDeadline } from './request-deadline.ts'
 import { isolatedNode } from './netns.ts'
 
-type CommandOptions = Omit<SpawnOptions, 'stdio'> & { timeoutMs?: number }
+type CommandOptions = Omit<SpawnOptions, 'stdio'> & { timeoutMs?: number, onChild?: (child: ChildProcess) => void }
 interface CommandResult { code: number, signal: NodeJS.Signals | null, stdout: string, stderr: string }
 type Selection = Record<'--task' | '--pack' | '--out' | '--network' | '--through', string> & {
   '--repeat-through'?: string, '--available-through'?: string, '--native-platform'?: string,
@@ -135,8 +136,9 @@ async function runtimeFiles(directory: string, prefix = ''): Promise<Record<stri
 }
 
 async function command(executable: string, args: string[], options: CommandOptions = {}): Promise<CommandResult> {
-  const { timeoutMs = 60_000, ...spawnOptions } = options
-  const child = spawn(executable, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], ...spawnOptions })
+  const { timeoutMs = 60_000, onChild, ...spawnOptions } = options
+  const child = spawn(executable, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe', ...(onChild ? ['ipc' as const] : [])], ...spawnOptions })
+  onChild?.(child)
   const stdout: Buffer[] = [], stderr: Buffer[] = []
   let bytes = 0
   let terminationReason: string | undefined
@@ -350,6 +352,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
     const tokenId = 'synthetic@pve!acceptance'
     let response: Vendor = success
     let activeCase = ''
+    let driveTrickle: ((reply: ServerResponse) => void) | undefined
     server = createServer({ key: await readFile(join(scratch, 'server.key')), cert: await readFile(caFile) }, (request, reply) => {
       const vendor = typeof response === 'function' ? response(request.url!) : response
       const authorization = request.headers.authorization
@@ -366,8 +369,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       }
       if (vendor.stall) { reply.write('{"data":'); return }
       if (vendor.trickle) {
-        const timer = setInterval(() => reply.write(' '), 100)
-        reply.once('close', () => clearInterval(timer))
+        driveTrickle!(reply)
         return
       }
       const payload = typeof vendor.body === 'string' ? vendor.body : JSON.stringify(vendor.body)
@@ -414,8 +416,23 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       const invocation = [...(trickle ? ['--import', fileURLToPath(new URL('./test-clock.ts', import.meta.url))] : []), '--import', fileURLToPath(new URL('./transport-observer.ts', import.meta.url)), entry, ...args]
       const start = performance.now()
       if (entry !== executable) await verifyHostRuntime(hostInput!.fixture)
+      const onChild = (child: ChildProcess) => {
+        driveTrickle = reply => {
+          let chunks = 1
+          const progress = ({ received, advanced }: { received?: number, advanced?: boolean }) => {
+            if (!child.connected || reply.destroyed) return
+            if (received === 1) child.send({ advanceMs: 100 }, () => {})
+            if (advanced && chunks++ < 65) reply.write(' ')
+            else if (advanced) reply.end()
+          }
+          child.on('message', progress)
+          reply.once('close', () => child.off('message', progress))
+          reply.write(' ')
+        }
+      }
       const actual = await command(process.execPath, invocation,
-        { env: { ...environment, PROXMOX_AXI_TEST_DIAGNOSTICS: diagnostics, ...(trickle ? { PROXMOX_AXI_TEST_CLOCK_STEP_MS: '100' } : {}) }, cwd: scratch })
+        { env: { ...environment, PROXMOX_AXI_TEST_DIAGNOSTICS: diagnostics, ...(trickle ? { PROXMOX_AXI_TEST_CLOCK: 'request' } : {}) },
+          cwd: scratch, ...(trickle ? { onChild } : {}) })
       const record: CaseRecord = { id, hosted: entry !== executable, status: 'fail', expected, actual: { exitCode: actual.code, requests: ledger.length - before },
         invocation: { executable: process.execPath, args: invocation.map(publicText) }, elapsedMs: Math.round(performance.now() - start),
         transportDiagnostics: (await readFile(diagnostics, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line)) }

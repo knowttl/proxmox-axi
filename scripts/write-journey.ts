@@ -163,7 +163,7 @@ export async function exerciseWriteJourney(options: Journey): Promise<void> {
     activeIntent = confirmationIndex < 0 ? undefined : args[confirmationIndex + 1]?.split('.')[0]
     const before = mutationCount
     const started = performance.now()
-    const clock = environment.PROXMOX_AXI_TEST_CLOCK_STEP_MS ? ['--import', fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './test-clock.ts' : './test-clock.js', import.meta.url))] : []
+    const clock = environment.PROXMOX_AXI_TEST_CLOCK === 'task' ? ['--import', fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './test-clock.ts' : './test-clock.js', import.meta.url))] : []
     const result = await options.command(process.execPath, [...clock, executable, ...(options.hosted ? ['proxmox-axi'] : []), ...args, '--format', 'json'], { env: environment })
     transcripts.push(`case: ${id}\nexit: ${result.code}\nstdout:\n${result.stdout}stderr:\n${result.stderr}`)
     assert.equal(result.code, expected.code ?? 0, `${id}: ${result.stdout}${result.stderr}`)
@@ -419,7 +419,7 @@ export async function exerciseWriteJourney(options: Journey): Promise<void> {
     const waitCase = 'AC-ASYNC/wait-bounded'
     const firstWaitRow = ledger.length
     const waiting = await invoke(waitCase, ['task', 'wait', ...taskArgs, '--wait-ms', '1000'], { status: 'running' },
-      options.hosted ? options.env : { ...env, PROXMOX_AXI_TEST_CLOCK_STEP_MS: '250' })
+      options.hosted ? options.env : { ...env, PROXMOX_AXI_TEST_CLOCK: 'task' })
     assert.equal(waiting.wait, 'deadline-reached')
     if (!options.hosted) {
       const polls = ledger.slice(firstWaitRow).filter(row => row.case === waitCase && row.method === 'GET' && typeof row.path === 'string' &&

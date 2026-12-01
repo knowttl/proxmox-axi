@@ -236,7 +236,8 @@ export async function exerciseStreamJourney(options: Journey) {
     options.transcripts.push(`case: ${active}\nexit: ${code}\nstdout:\n${text}`)
     options.cases.push({ id: active, hosted: !!options.hosted, status: 'pass', expected: { exitCode: expected,
       hostBoundary: (output.error as { source?: string } | undefined)?.source === 'artium-axi' },
-      invocation: { executable: process.execPath, args: invocation }, actual: { exitCode: code, bytes: received.length, sha256: hash(received), output } })
+      invocation: { executable: process.execPath, args: invocation }, actual: { exitCode: code, bytes: received.length, sha256: hash(received), output,
+        ...(driven ? { clock: { stepMs: clockStepMs, advancesAcknowledged, progressBytes } } : {}) } })
     return { output, bytes: received, advancesAcknowledged, progressBytes }
   }
   try {

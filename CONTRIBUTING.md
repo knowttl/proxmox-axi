@@ -20,7 +20,8 @@ Exempt: validation-boundary tests, contract tests against an agreed schema or re
 The build is offline: tests use fakes only and never contact a real Proxmox node or cluster or use real credentials.
 
 Acceptance request deadlines use child-process transport duration, separately from the bounded process watchdog.
-The trickled request deadline and standalone bounded task wait advance the virtual clock in `scripts/test-clock.ts` by a fixed step per received socket chunk.
+The trickled request fixture advances the virtual clock in `scripts/test-clock.ts` after the CLI receives each response byte.
+The standalone bounded task wait advances the same clock by its requested polling delay.
 The standalone #25 duplex progress, lifetime, and byte quota cases advance the same clock after the CLI receives each progress byte.
 Other acceptance request cases, including the stalled request, use real time.
 A test that depends on a tight elapsed-time bound while the process receives traffic must use the virtual clock or live in a `test/*.wall-clock.ts` file, which runs serially after the concurrent test files.
