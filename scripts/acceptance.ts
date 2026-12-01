@@ -146,7 +146,7 @@ async function command(executable: string, args: string[], options: CommandOptio
     terminationReason ??= `deadline of ${timeoutMs} ms`
     child.kill('SIGKILL')
   }, timeoutMs)
-  for (const [stream, chunks] of [[child.stdout, stdout], [child.stderr, stderr]] as const) stream.on('data', chunk => {
+  for (const [stream, chunks] of [[child.stdout, stdout], [child.stderr, stderr]] as const) stream?.on('data', chunk => {
     bytes += chunk.length
     if (bytes > 1_048_576) {
       terminationReason ??= '1048576-byte output budget'
