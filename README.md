@@ -640,6 +640,7 @@ Policy and data sources:
 ### Tests
 
 `pnpm test` runs package installs and test journeys offline, including rejection of an explicitly requested hosted journey with missing fixture inputs.
+See [Test execution](CONTRIBUTING.md#test-execution) for the concurrent and serial phases and the acceptance virtual clock.
 Acceptance setup may require a [Docker image build](#acceptance-checks) with network access.
 The package-contract test packs and installs the tarball offline, checks its file list and CLI bin entry, runs `--help` and `--version`, and imports the modules and JSON artifacts consumed by Artium.
 It also runs the package admission and coexistence checks described above and, on Linux, the native configuration and journal journeys.

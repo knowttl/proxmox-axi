@@ -237,7 +237,7 @@ test('infrastructure discovery through named profiles', async t => {
     const server = createServer(tls, (_request, response) => {
       if (!observed) {
         observed = true
-        clock = 990
+        clock = 5990
         response.end(JSON.stringify({ data: status }))
       }
       // The next read exhausts its remaining transport budget while the clock stays just before the deadline.
@@ -247,7 +247,7 @@ test('infrastructure discovery through named profiles', async t => {
     try {
       const result = await taskOperation({ auth: 'api-token', origin: `https://127.0.0.1:${(server.address() as AddressInfo).port}`,
         tokenId: 'synthetic@pve!test', token: 'synthetic-token', ca: tls.cert.toString(), results: new PrivateResults(), writeOperations: [],
-        diagnostics: { profile: 'test', source: 'test', tokenSource: 'test' } }, 'wait', { node: 'node-a', upid }, 1000)
+        diagnostics: { profile: 'test', source: 'test', tokenSource: 'test' } }, 'wait', { node: 'node-a', upid }, 6000)
       const { status: processState, ...details } = status
       assert.ok('status' in result)
       assert.equal(result.status, 'running')
