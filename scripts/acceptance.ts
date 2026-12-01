@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { createHash, X509Certificate } from 'node:crypto'
 import { createServer } from 'node:https'
 import { createConnection } from 'node:net'
-import { networkInterfaces } from 'node:os'
+import { homedir, networkInterfaces } from 'node:os'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -22,6 +22,7 @@ import { exerciseStreamJourney } from './stream-journey.ts'
 import { exerciseNativeJourney } from './native-journey.ts'
 import { verifyPackageAdmission } from './package-admission.ts'
 import { assertRequestDeadline } from './request-deadline.ts'
+import { isolatedNode } from './netns.ts'
 
 type CommandOptions = Omit<SpawnOptions, 'stdio'> & { timeoutMs?: number }
 interface CommandResult { code: number, signal: NodeJS.Signals | null, stdout: string, stderr: string }
@@ -109,7 +110,7 @@ interface AcceptanceResult extends Record<string, unknown> {
   status: string
   host: Host
   outcomes?: Outcome[]
-  network?: { mode: string, namespace: string, externalEgress: string, denial?: string | undefined }
+  network?: { mode: string, namespace: string, isolation: string, externalEgress: string, denial?: string | undefined }
   fixtures?: { path: string, sha256: string }[]
   scope?: string
   failure?: string
@@ -265,7 +266,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
   const hostLogs: Buffer[] = []
   try {
     result.sourceHead = await checked('git', ['rev-parse', 'HEAD'])
-    result.network = { mode: 'fake-only', namespace: await readlink('/proc/self/ns/net'), externalEgress: 'denied' }
+    result.network = { mode: 'fake-only', namespace: await readlink('/proc/self/ns/net'), isolation: process.env.PROXMOX_AXI_NETNS!, externalEgress: 'denied' }
     const interfaces = Object.keys(networkInterfaces())
     assert.ok(interfaces.every(name => name === 'lo'), 'Network namespace must contain only loopback')
     const egress = await new Promise<string | undefined>(resolve => {
@@ -787,19 +788,27 @@ try {
     const prepared = await preparePackage(values, values['--out'], scratch)
     await save(join(scratch, 'prepared.json'), prepared)
     const parentNamespace = await readlink('/proc/self/ns/net')
-    const isolated = await command('unshare', ['--user', '--map-root-user', '--net', process.execPath,
-      fileURLToPath(import.meta.url), ...process.argv.slice(2)],
-    // Full S3.2 replays have run close to the former aggregate 30-minute cap.
-    { timeoutMs: /^S[456]\./.test(values['--task']) ? 3_600_000 : values['--task'] === 'S3.2' && values['--repeat-through'] === 'S3' ? 2_700_000 :
-      includesRoutes(values) || values['--repeat-through'] === 'S3' ? 1_800_000 : 300_000,
-      env: { ...process.env, PROXMOX_AXI_ACCEPTANCE_NETNS: parentNamespace, PROXMOX_AXI_ACCEPTANCE_SCRATCH: scratch } })
-    process.stdout.write(isolated.stdout)
-    process.stderr.write(isolated.stderr)
-    process.exitCode = isolated.code
+    const store = await checked('pnpm', ['store', 'path'])
+    const configuredCache = await checked('pnpm', ['config', 'get', 'cache-dir'])
+    const cache = configuredCache === 'undefined' ? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'pnpm') : configuredCache
+    const tier = isolatedNode([fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+      mounts: [root, await checked('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']), values['--pack'], values['--out'], await realpath(values['--out']), store, cache,
+        ...(prepared.hostInput ? [prepared.hostInput.fixture] : [])],
+      env: { PROXMOX_AXI_ACCEPTANCE_NETNS: parentNamespace, PROXMOX_AXI_ACCEPTANCE_SCRATCH: scratch, npm_config_store_dir: store, npm_config_cache_dir: cache } })
+    if ('unavailable' in tier) throw new Error(`Loopback-only network namespace unavailable: ${tier.unavailable}`)
+    try {
+      const isolated = await command(tier.executable, tier.args,
+      // Full S3.2 replays have run close to the former aggregate 30-minute cap.
+      { timeoutMs: /^S[456]\./.test(values['--task']) ? 3_600_000 : values['--task'] === 'S3.2' && values['--repeat-through'] === 'S3' ? 2_700_000 :
+        includesRoutes(values) || values['--repeat-through'] === 'S3' ? 1_800_000 : 300_000,
+        env: tier.env })
+      process.stdout.write(isolated.stdout)
+      process.stderr.write(isolated.stderr)
+      process.exitCode = isolated.code
+    } finally { tier.release() }
   } else {
     assert.notEqual(await readlink('/proc/self/ns/net'), process.env.PROXMOX_AXI_ACCEPTANCE_NETNS, 'Must create a new network namespace')
-    assert.ok(Object.keys(networkInterfaces()).every(name => name === 'lo'), 'Must isolate networking before configuring loopback')
-    await checked('ip', ['link', 'set', 'lo', 'up'])
+    assert.ok(Object.keys(networkInterfaces()).every(name => name === 'lo'), 'Must isolate networking to loopback only')
     const preparedScratch = process.env.PROXMOX_AXI_ACCEPTANCE_SCRATCH
     await verify(values, await json<Awaited<ReturnType<typeof preparePackage>>>(join(preparedScratch!, 'prepared.json')), preparedScratch!)
   }

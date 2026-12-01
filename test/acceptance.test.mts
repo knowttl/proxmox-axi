@@ -42,7 +42,7 @@ for (const scenario of [
 ]) test(scenario.name, {
   skip: scenario.through === 'both' && !scenario.missingHost && !process.env.PROXMOX_AXI_ARTIUM_FIXTURE
     ? 'Artium fixture not supplied' : false,
-}, async () => {
+}, async t => {
   const root = fileURLToPath(new URL('../', import.meta.url))
   const temporary = await mkdtemp(join(tmpdir(), 'proxmox-axi-test-'))
   const out = join(temporary, 'S1.1')
@@ -55,9 +55,16 @@ for (const scenario of [
     const output: Buffer[] = []
     child.stdout.on('data', chunk => output.push(chunk))
     child.stderr.on('data', chunk => output.push(chunk))
-    const exitCode = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
-    assert.equal(exitCode, scenario.exitCode, Buffer.concat(output).toString())
-    const result = JSON.parse(await readFile(join(out, 'result.json'), 'utf8')) as AcceptanceResult
+    const exitCode = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
+    const transcript = Buffer.concat(output).toString()
+    const evidence = await readFile(join(out, 'result.json'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') assert.equal(exitCode, scenario.exitCode, transcript)
+      throw error
+    })
+    const result = JSON.parse(evidence) as AcceptanceResult
+    if (exitCode !== null && exitCode !== 0 && process.env.PROXMOX_AXI_TEST_REQUIRE_NETNS !== '1' &&
+      result.status === 'fail' && result.failure?.startsWith('Loopback-only network namespace unavailable: ')) return t.skip(result.failure)
+    assert.equal(exitCode, scenario.exitCode, transcript)
     assert.equal(result.status, scenario.status, result.failure)
     assert.equal(result.failure, scenario.failure)
     assert.equal(result.host.status, scenario.host)

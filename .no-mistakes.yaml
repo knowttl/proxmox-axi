@@ -1,7 +1,7 @@
 no_ci: true
 commands:
   prepare: "pnpm install --offline --frozen-lockfile && pnpm build"
-  test: "pnpm test"
+  test: "PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test"
   lint: "pnpm lint"
 review:
   path_instructions:
