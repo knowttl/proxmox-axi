@@ -169,7 +169,7 @@ export async function exerciseStreamJourney(options: Journey) {
     cancelCurrent = () => { child.kill('SIGTERM') }
     const bytes: Buffer[] = [], stdout: Buffer[] = [], stderr: Buffer[] = []
     const privateFrames: Buffer[] = []
-    let advancesSent = 0, progressBytes = 0
+    let advancesAcknowledged = 0, progressBytes = 0
     child.stdio[4]!.on('data', (chunk: Buffer) => privateFrames.push(chunk))
     stream.on('data', chunk => bytes.push(Buffer.from(chunk)))
     if (mode === 'slow-peer') stream.once('data', () => stream.end())
@@ -209,9 +209,9 @@ export async function exerciseStreamJourney(options: Journey) {
           if (!await waitForBytes(port, ++received)) return
           progressBytes++
           if (!child.connected) return
-          advancesSent++
           child.send({ advanceMs: clockStepMs }, () => {})
           if (!await waitFor(message => message.advanced === true)) return
+          advancesAcknowledged++
         }
         if (input) stream.end()
       }
@@ -237,7 +237,7 @@ export async function exerciseStreamJourney(options: Journey) {
     options.cases.push({ id: active, hosted: !!options.hosted, status: 'pass', expected: { exitCode: expected,
       hostBoundary: (output.error as { source?: string } | undefined)?.source === 'artium-axi' },
       invocation: { executable: process.execPath, args: invocation }, actual: { exitCode: code, bytes: received.length, sha256: hash(received), output } })
-    return { output, bytes: received, advancesSent, progressBytes }
+    return { output, bytes: received, advancesAcknowledged, progressBytes }
   }
   try {
     const upload = ['transfer', 'create', uploadPath, '--api-node', 'pve-test', '--api-storage', 'local', '--api-content', 'iso', '--api-filename', 'image.iso', '--input-file', file, '--response-format', 'multipart']
@@ -364,9 +364,10 @@ export async function exerciseStreamJourney(options: Journey) {
           assert.equal(error.code, 'WRITE_UNCERTAIN', '#25 stalled, lifetime and quota failures remain uncertain')
           if (bound === 'lifetime-peer') {
             const expiryStep = Math.ceil(Number(extra.PROXMOX_AXI_DUPLEX_MS) / clockStepMs)
-            assert.equal(result.advancesSent, expiryStep, '#25 lifetime expires on the step that reaches the configured bound')
+            assert.equal(result.advancesAcknowledged, expiryStep, '#25 lifetime expires on the step that reaches the configured bound')
             assert.equal(result.progressBytes, expiryStep, '#25 lifetime expiry stops further peer progress')
             assert.equal(result.bytes.length, 0, '#25 lifetime expiry precedes delivery of the progressing provider frame')
+            assert.match(error.message, /DUPLEX_FAILED: Session exceeded its idle or lifetime bound\.$/)
           }
           if (bound === 'slow-peer') assert.match(error.message, /DUPLEX_FAILED: Session byte quota exceeded\.$/)
           await peerClosed
