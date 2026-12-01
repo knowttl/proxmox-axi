@@ -639,7 +639,8 @@ Policy and data sources:
 
 ### Tests
 
-After any required [Docker image build](#acceptance-checks), `pnpm test` runs offline, including rejection of an explicitly requested hosted journey with missing fixture inputs.
+`pnpm test` runs package installs and test journeys offline, including rejection of an explicitly requested hosted journey with missing fixture inputs.
+Acceptance setup may require a [Docker image build](#acceptance-checks) with network access.
 The package-contract test packs and installs the tarball offline, checks its file list and CLI bin entry, runs `--help` and `--version`, and imports the modules and JSON artifacts consumed by Artium.
 It also runs the package admission and coexistence checks described above and, on Linux, the native configuration and journal journeys.
 It requires npm, pnpm and tar, with both the owned package's and sealed baseline's production dependencies already available in the local pnpm store.
@@ -658,13 +659,16 @@ The retained captures and their provenance are described in `evidence/README.md`
 
 The public acceptance entry installs a packed tarball into an isolated consumer and executes its exact binary alongside a competing same-name executable.
 It uses real loopback HTTPS and synthetic credentials inside a Linux network namespace containing only loopback.
-`scripts/netns.ts` creates that namespace with `unshare --user --map-root-user --net` when the host allows unprivileged user namespaces.
-Otherwise it uses `docker run --network none` with an image built once from `scripts/netns.Dockerfile`, mounting only the checkout, its Git directory, the pack and output directories, the pnpm store and metadata cache, and any selected Artium fixture.
-An external connection must fail with `ENETUNREACH` before any product journey runs, and `result.json` records the mechanism as `network.isolation`.
+`scripts/netns.ts` first tries `unshare --user --map-root-user --net` and brings up loopback in the new namespace.
+If that probe fails, it uses `docker run --network none` and reuses the image tagged for the current contents of `scripts/netns.Dockerfile`.
+Docker bind-mounts the checkout, its Git common directory, the pack and output directories, the exact pnpm store directory and metadata cache, and any selected Artium fixture, all read-write.
+Before running a product journey, the runner checks that the namespace differs from the parent's, exposes only loopback interfaces, and returns `ENETUNREACH` for a connection to `192.0.2.1:443`.
+`result.json` records the isolation mechanism as `network.isolation`.
 The unshare path requires iproute2 and OpenSSL; the Docker path requires an x64 host and a Docker daemon the current user can reach.
 If the isolation image is missing, Docker needs network access to fetch the Ubuntu base image and packages, Node, and pnpm during the build.
-Without either, the check fails with `Loopback-only network namespace unavailable` and the reason.
-The matching `pnpm test` scenarios report that reason as a skip unless `PROXMOX_AXI_TEST_REQUIRE_NETNS=1` is set, which the no-mistakes test step sets so a missing tier fails instead.
+When Linux setup reaches tier selection and neither tier is available, the public acceptance check fails with `Loopback-only network namespace unavailable:` followed by the reason.
+The matching `pnpm test` scenarios report that reason as a skip unless `PROXMOX_AXI_TEST_REQUIRE_NETNS=1` is set.
+The no-mistakes test step sets that variable to require isolation.
 Package installation runs offline; see [Tests](#tests) for the required cached dependencies.
 
 ```sh
