@@ -35,20 +35,34 @@ Cases that need real time to expire without traffic can run concurrently with ge
 
 ### Local check timing
 
-The local check is `pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`, run in a fresh worktree as `nice -n 5 timeout 20m sh -c "<command>"`.
-It must finish under 15 minutes at typical load on a 24 logical CPU build host shared with other jobs.
-Measured on that host with `/proc/loadavg` sampled every 10 seconds:
+The local check is `pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`, run as `nice -n 5 timeout 20m sh -c "<command>"`.
+It must finish under 15 minutes at typical load.
 
-| Run | Result | Wall clock | Mean load |
-|---|---|---|---|
-| Before the lane pool | failed, writes scenario hit its 300 s deadline, serial phase never ran | 1,194 s | 56.7 |
-| Before the lane pool | passed | 783 s | 19.6 |
-| With the lane pool | passed | 403 s | 28.0 |
-| With the lane pool | passed | 362 s | 25.2 |
+Every run below used the same environment and setup:
 
-Phase times before and after the lane pool, in order S2.1, S2 repeat, S6.2: 1,095 s, 1,103 s and 1,169 s before, and 162 s, 171 s and 237 s after.
-The sorted concurrent-phase test names, counts and outcomes before and after differ only in the writes scenario, which failed before under load and passes after.
-Both runs list 1,018 tests with 24 skipped Artium fixture tests, and the serial wall-clock phase passes 41 of 41.
+- A Windows workstation running WSL2 (kernel 6.18.58.1-microsoft-standard-WSL2) with 24 logical CPUs, shared with other jobs.
+- Node 24.14.0 first on `PATH`.
+- A fresh detached `git worktree` of the measured commit, with `node_modules` confirmed absent before the run, so `pnpm install` ran from the offline store.
+- `/proc/loadavg` sampled every 10 seconds for the mean load.
+
+| Run | Commit | Result | Wall clock | Concurrent phase | Serial phase | Mean load |
+|---|---|---|---|---|---|---|
+| Before, passing baseline | main 0936501 | passed | 628 s | 568 s | 49 s | 7.7 |
+| After, lane pool | 66813ca | passed | 390 s | 319 s | 48 s | 35.7 |
+| Before, heavy load | main 0936501 | failed, writes scenario hit its 300 s deadline, serial phase never ran | 1,194 s | 1,171 s | not run | 56.7 |
+
+Scenario times in the passing runs, in order S2.1, S2 repeat, S6.2: 495 s, 505 s and 568 s before, and 190 s, 198 s and 263 s after.
+The after run took 62% of the baseline wall clock while the machine carried about five times the load.
+
+The passing baseline and the after run were compared through their test result lines with durations removed, sorted.
+Both list 1,059 results across the two phases, and the sorted lists are identical:
+
+| Phase | Tests | Pass | Fail | Cancelled | Skipped |
+|---|---|---|---|---|---|
+| Concurrent | 1,018 | 994 | 0 | 0 | 24 |
+| Serial wall-clock | 41 | 41 | 0 | 0 | 0 |
+
+The 24 skipped tests are the Artium fixture tests in both runs.
 
 To check that a route failure still propagates through the concurrent runner, change one expected wire path in `scripts/route-cases.ts` and run `node --test test/*.test.mts .test-build/test/*.test.js`.
 S2.1, the S2 repeat and S6.2 each fail with `exact wire route` and the run exits 1.
