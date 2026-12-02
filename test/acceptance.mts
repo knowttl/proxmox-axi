@@ -50,6 +50,8 @@ export function registerAcceptance(wrapper: string) {
     assert.ok(existsSync(new URL(`./acceptance-${name}.test.mts`, import.meta.url)), `Acceptance group ${name} has no test file`)
   }
   const selected = scenarios.filter(scenario => scenario.group === group)
+  const heavy = (scenario: typeof scenarios[number]) => scenario.task === 'S2.1' || scenario.task === 'S6.2' || scenario.repeat === 'S2'
+  if (selected.some(heavy)) assert.equal(selected.length, 1, `Route scenario group ${group} must hold one scenario so the runner schedules it alone`)
   assert.ok(selected.length, `Acceptance group ${group} has no scenarios`)
   for (const scenario of selected) registerScenario(scenario)
 }

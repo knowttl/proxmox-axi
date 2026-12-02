@@ -23,8 +23,49 @@ The build is offline: tests use fakes only and never contact a real Proxmox node
 
 `pnpm test` clears `.test-build` before compiling, then runs test files concurrently using Node's default concurrency.
 Each `test/acceptance-*.test.mts` file registers the scenarios for its filename's group from `test/acceptance.mts`.
+The route scenarios (S2.1, the S2 repeat and S6.2) must each stay alone in their group so the runner schedules them as independent files, and registration fails otherwise.
+Inside a route scenario, `scripts/acceptance.ts` runs route cases through a fixed pool of lanes.
+Each lane owns its own fake vendor server, request ledger, transport diagnostics file and case records, and keeps each route's valid case before its invalid case.
+Lane records are merged back in route order after the pool settles, and the pool stops taking new routes after the first failure.
+Lane CLIs run at a lower scheduling priority so that the sequential scenarios keep their share of the CPU.
+Spawned CLIs in acceptance journeys share a Node compile cache inside the scenario scratch directory.
+`pnpm test` preloads `scripts/test-compile-cache.ts`, which points every CLI spawned by a test at a compile cache inside `.test-build`.
 After the concurrent files pass, the `test/*.wall-clock.ts` files run serially for checks that must retain tight real-time bounds.
 Cases that need real time to expire without traffic can run concurrently with generous upper bounds.
+
+### Local check timing
+
+The local check is `pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`, run as `nice -n 5 timeout 20m sh -c "<command>"`.
+It must finish under 15 minutes at typical load.
+
+Every run below used the same environment and setup:
+
+- A Windows workstation running WSL2 (kernel 6.18.58.1-microsoft-standard-WSL2) with 24 logical CPUs, shared with other jobs.
+- Node 24.14.0 first on `PATH`.
+- A fresh detached `git worktree` of the measured commit, with `node_modules` confirmed absent before the run, so `pnpm install` ran from the offline store.
+- `/proc/loadavg` sampled every 10 seconds for the mean load.
+
+| Run | Commit | Result | Wall clock | Concurrent phase | Serial phase | Mean load |
+|---|---|---|---|---|---|---|
+| Before, passing baseline | main 0936501 | passed | 628 s | 568 s | 49 s | 7.7 |
+| After, lane pool | 66813ca | passed | 390 s | 319 s | 48 s | 35.7 |
+| Before, heavy load | main 0936501 | failed, writes scenario hit its 300 s deadline, serial phase never ran | 1,194 s | 1,171 s | not run | 56.7 |
+
+Scenario times in the passing runs, in order S2.1, S2 repeat, S6.2: 495 s, 505 s and 568 s before, and 190 s, 198 s and 263 s after.
+The after run took 62% of the baseline wall clock while the machine carried about five times the load.
+
+The passing baseline and the after run were compared through their test result lines with durations removed, sorted.
+Both list 1,059 results across the two phases, and the sorted lists are identical:
+
+| Phase | Tests | Pass | Fail | Cancelled | Skipped |
+|---|---|---|---|---|---|
+| Concurrent | 1,018 | 994 | 0 | 0 | 24 |
+| Serial wall-clock | 41 | 41 | 0 | 0 | 0 |
+
+The 24 skipped tests are the Artium fixture tests in both runs.
+
+To check that a route failure still propagates through the concurrent runner, change one expected wire path in `scripts/route-cases.ts` and run `node --test test/*.test.mts .test-build/test/*.test.js`.
+S2.1, the S2 repeat and S6.2 each fail with `exact wire route` and the run exits 1.
 
 Acceptance request deadlines use child-process transport duration, separately from the bounded process watchdog.
 Persistent packaged sessions rearm that watchdog per command; missing responses identify the case, channel and child state without including inputs or payloads.
