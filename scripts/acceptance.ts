@@ -116,6 +116,17 @@ interface AcceptanceResult extends Record<string, unknown> {
   scope?: string
   failure?: string
 }
+interface Lane {
+  response: Vendor
+  activeCase: string
+  ledger: Record<string, unknown>[]
+  cases: CaseRecord[]
+  transcripts: string[]
+  origin: string
+  diagnostics: string
+  driveTrickle?: (reply: ServerResponse) => void
+  server?: ReturnType<typeof createServer>
+}
 interface HostInput { fixture: string, pin: typeof fixturePin, host?: Host }
 interface PackageManifest extends Record<string, unknown> { name: string, version: string, packageManager: string, pnpm: unknown }
 
@@ -350,41 +361,44 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
     const hostedToken = 'CANARY-proxmox-hosted-token-S1-1'
     secrets.push(token, fileToken, decoy, hostedToken, 'CANARY-local-password')
     const tokenId = 'synthetic@pve!acceptance'
-    let response: Vendor = success
-    let activeCase = ''
-    let driveTrickle: ((reply: ServerResponse) => void) | undefined
-    server = createServer({ key: await readFile(join(scratch, 'server.key')), cert: await readFile(caFile) }, (request, reply) => {
-      const vendor = typeof response === 'function' ? response(request.url!) : response
-      const authorization = request.headers.authorization
-      const identity = authorization === `PVEAPIToken=${tokenId}=${token}` ? 'environment-canary' :
-        authorization === `PVEAPIToken=${tokenId}=${fileToken}` ? 'protected-file-canary' :
-          authorization === `PVEAPIToken=${tokenId}=${hostedToken}` ? 'hosted-canary' : 'unexpected'
-      ledger.push({ case: activeCase, method: request.method, path: request.url, identity,
-        host: request.headers.host, status: identity === 'unexpected' ? 401 : vendor.httpStatus })
-      if (identity === 'unexpected') { reply.writeHead(401); reply.end(); return }
-      reply.writeHead(vendor.httpStatus, { 'Content-Type': 'application/json', ...(vendor.headers ?? {}) })
-      if (vendor.disconnect) {
-        reply.write('{"data":', () => reply.socket!.end())
-        return
-      }
-      if (vendor.stall) { reply.write('{"data":'); return }
-      if (vendor.trickle) {
-        driveTrickle!(reply)
-        return
-      }
-      const payload = typeof vendor.body === 'string' ? vendor.body : JSON.stringify(vendor.body)
-      if (vendor.split) {
-        const split = Math.floor(payload.length / 2)
-        reply.write(payload.slice(0, split))
-        setImmediate(() => reply.end(payload.slice(split)))
-      } else reply.end(payload)
-    })
-    server.on('tlsClientError', error => {
-      const code = typeof (error as NodeJS.ErrnoException).code === 'string' && /^[A-Z][A-Z0-9_]{0,95}$/.test((error as NodeJS.ErrnoException).code!) ? (error as NodeJS.ErrnoException).code! : 'UNKNOWN'
-      tlsErrors.push({ case: activeCase, code })
-    })
-    await new Promise<void>((resolve, reject) => { server!.once('error', reject); server!.listen(0, '127.0.0.1', resolve) })
-    const origin = `https://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const startVendor = async (lane: Lane) => {
+      const vendorServer = createServer({ key: await readFile(join(scratch, 'server.key')), cert: await readFile(caFile) }, (request, reply) => {
+        const vendor = typeof lane.response === 'function' ? lane.response(request.url!) : lane.response
+        const authorization = request.headers.authorization
+        const identity = authorization === `PVEAPIToken=${tokenId}=${token}` ? 'environment-canary' :
+          authorization === `PVEAPIToken=${tokenId}=${fileToken}` ? 'protected-file-canary' :
+            authorization === `PVEAPIToken=${tokenId}=${hostedToken}` ? 'hosted-canary' : 'unexpected'
+        lane.ledger.push({ case: lane.activeCase, method: request.method, path: request.url, identity,
+          host: request.headers.host, status: identity === 'unexpected' ? 401 : vendor.httpStatus })
+        if (identity === 'unexpected') { reply.writeHead(401); reply.end(); return }
+        reply.writeHead(vendor.httpStatus, { 'Content-Type': 'application/json', ...(vendor.headers ?? {}) })
+        if (vendor.disconnect) {
+          reply.write('{"data":', () => reply.socket!.end())
+          return
+        }
+        if (vendor.stall) { reply.write('{"data":'); return }
+        if (vendor.trickle) {
+          lane.driveTrickle!(reply)
+          return
+        }
+        const payload = typeof vendor.body === 'string' ? vendor.body : JSON.stringify(vendor.body)
+        if (vendor.split) {
+          const split = Math.floor(payload.length / 2)
+          reply.write(payload.slice(0, split))
+          setImmediate(() => reply.end(payload.slice(split)))
+        } else reply.end(payload)
+      })
+      vendorServer.on('tlsClientError', error => {
+        const code = typeof (error as NodeJS.ErrnoException).code === 'string' && /^[A-Z][A-Z0-9_]{0,95}$/.test((error as NodeJS.ErrnoException).code!) ? (error as NodeJS.ErrnoException).code! : 'UNKNOWN'
+        tlsErrors.push({ case: lane.activeCase, code })
+      })
+      await new Promise<void>((resolve, reject) => { vendorServer.once('error', reject); vendorServer.listen(0, '127.0.0.1', resolve) })
+      lane.origin = `https://127.0.0.1:${(vendorServer.address() as AddressInfo).port}`
+      return vendorServer
+    }
+    const primary: Lane = { response: success, activeCase: '', ledger, cases: result.cases, transcripts, origin: '', diagnostics: join(scratch, 'transport.jsonl') }
+    server = await startVendor(primary)
+    const origin = primary.origin
     const home = join(scratch, 'home')
     const config = join(scratch, 'selected.json')
     const secretFile = join(scratch, 'token.txt')
@@ -401,23 +415,23 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
     } })
     await chmod(config, 0o600)
     const base = { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_STATE_HOME: join(home, '.local/state'),
-      TMPDIR: scratch, PATH: `${join(scratch, 'decoy-bin')}:/usr/bin:/bin`, DEVELOPER_TOKEN: decoy }
+      TMPDIR: scratch, NODE_COMPILE_CACHE: join(scratch, 'compile-cache'), PATH: `${join(scratch, 'decoy-bin')}:/usr/bin:/bin`, DEVELOPER_TOKEN: decoy }
     const env = { ...base, PROXMOX_AXI_ORIGIN: origin, PROXMOX_AXI_TOKEN_ID: tokenId,
       PROXMOX_AXI_TOKEN: token, PROXMOX_AXI_CA_BUNDLE: caFile }
     if (values['--task'].startsWith('S6.')) await exerciseNativeJourney({ scratch, installed, executable, caFile, env, command, cases: result.cases })
 
-    const runCase: RunCase = async (id, args, environment, expected, vendor = success, entry = executable) => {
-      activeCase = id
-      response = vendor
-      const before = ledger.length
-      const diagnostics = join(scratch, 'transport.jsonl')
+    const createRunCase = (lane: Lane): RunCase => async (id, args, environment, expected, vendor = success, entry = executable) => {
+      lane.activeCase = id
+      lane.response = vendor
+      const before = lane.ledger.length
+      const diagnostics = lane.diagnostics
       await writeFile(diagnostics, '')
       const trickle = typeof vendor !== 'function' && vendor.trickle
       const invocation = [...(trickle ? ['--import', fileURLToPath(new URL('./test-clock.ts', import.meta.url))] : []), '--import', fileURLToPath(new URL('./transport-observer.ts', import.meta.url)), entry, ...args]
       const start = performance.now()
       if (entry !== executable) await verifyHostRuntime(hostInput!.fixture)
       const onChild = (child: ChildProcess) => {
-        driveTrickle = reply => {
+        lane.driveTrickle = reply => {
           let chunks = 1
           const progress = ({ received, advanced }: { received?: number, advanced?: boolean }) => {
             if (!child.connected || reply.destroyed) return
@@ -433,16 +447,16 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       const actual = await command(process.execPath, invocation,
         { env: { ...environment, PROXMOX_AXI_TEST_DIAGNOSTICS: diagnostics, ...(trickle ? { PROXMOX_AXI_TEST_CLOCK: 'request' } : {}) },
           cwd: scratch, ...(trickle ? { onChild } : {}) })
-      const record: CaseRecord = { id, hosted: entry !== executable, status: 'fail', expected, actual: { exitCode: actual.code, requests: ledger.length - before },
+      const record: CaseRecord = { id, hosted: entry !== executable, status: 'fail', expected, actual: { exitCode: actual.code, requests: lane.ledger.length - before },
         invocation: { executable: process.execPath, args: invocation.map(publicText) }, elapsedMs: Math.round(performance.now() - start),
         transportDiagnostics: (await readFile(diagnostics, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line)) }
-      result.cases.push(record)
+      lane.cases.push(record)
       for (const value of secrets) {
         for (const form of [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)]) {
           assert.ok(!actual.stdout.includes(form) && !actual.stderr.includes(form), `${id}: secret leaked to public output`)
         }
       }
-      transcripts.push(`case: ${id}\nexit: ${actual.code}\nstdout:\n${actual.stdout}stderr:\n${actual.stderr}`)
+      lane.transcripts.push(`case: ${id}\nexit: ${actual.code}\nstdout:\n${actual.stdout}stderr:\n${actual.stderr}`)
       const value = (expected.bareVersion ? undefined : expected.hostBoundary ? decode(actual.stdout) : args.includes('json') ? JSON.parse(actual.stdout) : decode(actual.stdout)) as PublicOutput
       record.actual!.output = value
       if (entry !== executable && expected.exitCode !== 0) {
@@ -465,7 +479,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
         assert.equal(value.purpose, helpMetadata.commands.find(entry => entry.command === 'get /version')!.purpose, `${id}: help matches admitted command`)
         assert.ok(value.usage.startsWith('proxmox-axi get /version '), `${id}: invocable version help`)
       }
-      for (const [index, request] of ledger.slice(before).entries()) {
+      for (const [index, request] of lane.ledger.slice(before).entries()) {
         assert.equal(request.method, 'GET', `${id}: method`)
         assert.equal(request.path, expected.paths?.[index] ?? expected.path ?? '/api2/json/version', `${id}: exact wire route`)
         assert.equal(request.identity, expected.identity ?? 'environment-canary', `${id}: credential at vendor boundary`)
@@ -473,6 +487,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       record.status = 'pass'
       return value
     }
+    const runCase = createRunCase(primary)
 
     await runCase('AC-VERIFIED-VERSION/toon', ['get', '/version'], env, { exitCode: 0, requests: 1, version: true, profile: 'environment' })
     await runCase('AC-VERIFIED-VERSION/json', ['get', '/version', '--format', 'json'], env, { exitCode: 0, requests: 1, version: true })
@@ -578,23 +593,57 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
     const readJourney = (environment: Record<string, string>, entry = executable) => exerciseReadJourney({ runCase, pack: values['--pack'], retained,
       contracts: catalogues.flatMap(catalogue => catalogue.operations.map(operation => ({ ...operation, release: catalogue.release }))),
       env: environment, entry, hosted: entry !== executable, task: /^S[3456]\./.test(values['--task']) ? 'S2.3' : values['--task'] })
+    const routeLanes = 8
     const exerciseRoutes = async (environment: Record<string, string>, entry = executable) => {
       const hosted = entry !== executable
       const coverage = { union: 681, variants: 1285, admitted: 0, denied: 0 }
-      for (const route of routeCases(catalogues, operationPolicy)) {
-        const args = hosted ? ['proxmox-axi', ...route.args] : route.args
-        const identity = hosted ? 'hosted-canary' : 'environment-canary'
-        const callable = route.callable && !(hosted && route.operation.path === '/nodes/{node}/tasks/{upid}/log' && Object.hasOwn(route.values, 'download'))
-        const expected = route.privateResult ? { exitCode: hosted ? 2 : 1, requests: 0, error: hosted ? 'INVALID_INPUT' : 'PRIVATE_SINK_REQUIRED', hostBoundary: hosted } : callable ? route.operation.path === '/version' ?
-          { exitCode: 0, requests: 1, version: true, identity } :
-          { exitCode: 0, requests: 1, path: route.expectedPath, data: route.publicResponse, identity } :
-          { exitCode: hosted || route.managed ? 2 : 1, requests: 0, error: hosted || route.managed ? 'INVALID_INPUT' : route.reviewedWrite ? 'WRITE_DISABLED' : 'CONTRACT_UNRESOLVED', hostBoundary: hosted }
-        await runCase(`${hosted ? 'artium' : 'standalone'}/contract/${route.id}/valid`, args, environment, expected,
-          route.operation.path === '/version' ? success : { httpStatus: 200, body: { data: route.response } }, entry)
-        await runCase(`${hosted ? 'artium' : 'standalone'}/contract/${route.id}/invalid`, [...args, '--api-constructor', 'invalid'], environment,
-          { exitCode: 2, requests: 0, error: 'INVALID_INPUT', hostBoundary: hosted }, success, entry)
-        coverage[callable ? 'admitted' : 'denied']++
+      const routes = [...routeCases(catalogues, operationPolicy)]
+      const lanes = hosted ? [primary] : await Promise.all(Array.from({ length: routeLanes }, async (_, index): Promise<Lane> => {
+        const lane: Lane = { response: success, activeCase: '', ledger: [], cases: [], transcripts: [], origin: '', diagnostics: join(scratch, `transport-${index}.jsonl`) }
+        lane.server = await startVendor(lane)
+        return lane
+      }))
+      const runs: Pick<Lane, 'cases' | 'transcripts' | 'ledger'>[] = []
+      const callables: boolean[] = []
+      let next = 0
+      let failed = false
+      const drain = async (lane: Lane) => {
+        const laneEnvironment = lane === primary ? environment : { ...environment, PROXMOX_AXI_ORIGIN: lane.origin }
+        const laneRunCase = lane === primary ? runCase : createRunCase(lane)
+        for (let index = next++; index < routes.length && !failed; index = next++) {
+          const route = routes[index]!
+          if (lane !== primary) {
+            lane.cases = []
+            lane.transcripts = []
+            lane.ledger = []
+            runs[index] = { cases: lane.cases, transcripts: lane.transcripts, ledger: lane.ledger }
+          }
+          const args = hosted ? ['proxmox-axi', ...route.args] : route.args
+          const identity = hosted ? 'hosted-canary' : 'environment-canary'
+          const callable = route.callable && !(hosted && route.operation.path === '/nodes/{node}/tasks/{upid}/log' && Object.hasOwn(route.values, 'download'))
+          const expected = route.privateResult ? { exitCode: hosted ? 2 : 1, requests: 0, error: hosted ? 'INVALID_INPUT' : 'PRIVATE_SINK_REQUIRED', hostBoundary: hosted } : callable ? route.operation.path === '/version' ?
+            { exitCode: 0, requests: 1, version: true, identity } :
+            { exitCode: 0, requests: 1, path: route.expectedPath, data: route.publicResponse, identity } :
+            { exitCode: hosted || route.managed ? 2 : 1, requests: 0, error: hosted || route.managed ? 'INVALID_INPUT' : route.reviewedWrite ? 'WRITE_DISABLED' : 'CONTRACT_UNRESOLVED', hostBoundary: hosted }
+          await laneRunCase(`${hosted ? 'artium' : 'standalone'}/contract/${route.id}/valid`, args, laneEnvironment, expected,
+            route.operation.path === '/version' ? success : { httpStatus: 200, body: { data: route.response } }, entry)
+          await laneRunCase(`${hosted ? 'artium' : 'standalone'}/contract/${route.id}/invalid`, [...args, '--api-constructor', 'invalid'], laneEnvironment,
+            { exitCode: 2, requests: 0, error: 'INVALID_INPUT', hostBoundary: hosted }, success, entry)
+          callables[index] = callable
+        }
       }
+      const settled = await Promise.allSettled(lanes.map(lane => drain(lane).catch(error => { failed = true; throw error })))
+      if (!hosted) {
+        for (const run of runs) if (run) {
+          result.cases.push(...run.cases)
+          transcripts.push(...run.transcripts)
+          ledger.push(...run.ledger)
+        }
+        await Promise.all(lanes.map(lane => new Promise<void>(resolve => { lane.server!.close(() => resolve()); lane.server!.closeAllConnections() })))
+      }
+      const failure = settled.find(outcome => outcome.status === 'rejected')
+      if (failure) throw failure.reason
+      for (const callable of callables) coverage[callable ? 'admitted' : 'denied']++
       return coverage
     }
     if (includesRoutes(values)) {
