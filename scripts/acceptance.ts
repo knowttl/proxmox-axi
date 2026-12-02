@@ -8,7 +8,7 @@ import { createHash, X509Certificate } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
 import { createServer } from 'node:https'
 import { createConnection } from 'node:net'
-import { homedir, networkInterfaces } from 'node:os'
+import { getPriority, homedir, networkInterfaces, setPriority } from 'node:os'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -25,7 +25,7 @@ import { verifyPackageAdmission } from './package-admission.ts'
 import { assertRequestDeadline } from './request-deadline.ts'
 import { isolatedNode } from './netns.ts'
 
-type CommandOptions = Omit<SpawnOptions, 'stdio'> & { timeoutMs?: number, onChild?: (child: ChildProcess) => void }
+type CommandOptions = Omit<SpawnOptions, 'stdio'> & { timeoutMs?: number, onChild?: (child: ChildProcess) => void, priority?: number }
 interface CommandResult { code: number, signal: NodeJS.Signals | null, stdout: string, stderr: string }
 type Selection = Record<'--task' | '--pack' | '--out' | '--network' | '--through', string> & {
   '--repeat-through'?: string, '--available-through'?: string, '--native-platform'?: string,
@@ -124,6 +124,7 @@ interface Lane {
   transcripts: string[]
   origin: string
   diagnostics: string
+  priority?: number
   driveTrickle?: (reply: ServerResponse) => void
   server?: ReturnType<typeof createServer>
 }
@@ -147,8 +148,9 @@ async function runtimeFiles(directory: string, prefix = ''): Promise<Record<stri
 }
 
 async function command(executable: string, args: string[], options: CommandOptions = {}): Promise<CommandResult> {
-  const { timeoutMs = 60_000, onChild, ...spawnOptions } = options
+  const { timeoutMs = 60_000, onChild, priority, ...spawnOptions } = options
   const child = spawn(executable, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe', ...(onChild ? ['ipc' as const] : [])], ...spawnOptions })
+  if (priority && child.pid) setPriority(child.pid, Math.min(19, getPriority() + priority))
   onChild?.(child)
   const stdout: Buffer[] = [], stderr: Buffer[] = []
   let bytes = 0
@@ -446,7 +448,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       }
       const actual = await command(process.execPath, invocation,
         { env: { ...environment, PROXMOX_AXI_TEST_DIAGNOSTICS: diagnostics, ...(trickle ? { PROXMOX_AXI_TEST_CLOCK: 'request' } : {}) },
-          cwd: scratch, ...(trickle ? { onChild } : {}) })
+          cwd: scratch, ...(lane.priority ? { priority: lane.priority } : {}), ...(trickle ? { onChild } : {}) })
       const record: CaseRecord = { id, hosted: entry !== executable, status: 'fail', expected, actual: { exitCode: actual.code, requests: lane.ledger.length - before },
         invocation: { executable: process.execPath, args: invocation.map(publicText) }, elapsedMs: Math.round(performance.now() - start),
         transportDiagnostics: (await readFile(diagnostics, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line)) }
@@ -599,7 +601,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       const coverage = { union: 681, variants: 1285, admitted: 0, denied: 0 }
       const routes = [...routeCases(catalogues, operationPolicy)]
       const lanes = hosted ? [primary] : await Promise.all(Array.from({ length: routeLanes }, async (_, index): Promise<Lane> => {
-        const lane: Lane = { response: success, activeCase: '', ledger: [], cases: [], transcripts: [], origin: '', diagnostics: join(scratch, `transport-${index}.jsonl`) }
+        const lane: Lane = { response: success, activeCase: '', ledger: [], cases: [], transcripts: [], origin: '', diagnostics: join(scratch, `transport-${index}.jsonl`), priority: 10 }
         lane.server = await startVendor(lane)
         return lane
       }))

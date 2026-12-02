@@ -26,7 +26,9 @@ Each `test/acceptance-*.test.mts` file registers the scenarios for its filename'
 Inside a route scenario, `scripts/acceptance.ts` runs route cases through a fixed pool of lanes.
 Each lane owns its own fake vendor server, request ledger, transport diagnostics file and case records, and keeps each route's valid case before its invalid case.
 Lane records are merged back in route order after the pool settles, and the pool stops taking new routes after the first failure.
+Lane CLIs run at a lower scheduling priority so that the sequential scenarios keep their share of the CPU.
 Spawned CLIs in acceptance journeys share a Node compile cache inside the scenario scratch directory.
+`pnpm test` preloads `scripts/test-compile-cache.ts`, which points every CLI spawned by a test at a compile cache inside `.test-build`.
 After the concurrent files pass, the `test/*.wall-clock.ts` files run serially for checks that must retain tight real-time bounds.
 Cases that need real time to expire without traffic can run concurrently with generous upper bounds.
 
