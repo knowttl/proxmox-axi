@@ -33,6 +33,26 @@ Spawned CLIs in acceptance journeys share a Node compile cache inside the scenar
 After the concurrent files pass, the `test/*.wall-clock.ts` files run serially for checks that must retain tight real-time bounds.
 Cases that need real time to expire without traffic can run concurrently with generous upper bounds.
 
+### Local check timing
+
+The local check is `pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`, run in a fresh worktree as `nice -n 5 timeout 20m sh -c "<command>"`.
+It must finish under 15 minutes at typical load on the Windows WSL build host (24 logical CPUs, shared with other jobs).
+Measured on that host with `/proc/loadavg` sampled every 10 seconds:
+
+| Run | Result | Wall clock | Mean load |
+|---|---|---|---|
+| Before the lane pool | failed, writes scenario hit its 300 s deadline, serial phase never ran | 1,194 s | 56.7 |
+| Before the lane pool | passed | 783 s | 19.6 |
+| With the lane pool | passed | 403 s | 28.0 |
+| With the lane pool | passed | 362 s | 25.2 |
+
+Phase times before and after the lane pool, in order S2.1, S2 repeat, S6.2: 1,095 s, 1,103 s and 1,169 s before, and 162 s, 171 s and 237 s after.
+The sorted concurrent-phase test names, counts and outcomes before and after differ only in the writes scenario, which failed before under load and passes after.
+Both runs list 1,018 tests with 24 skipped Artium fixture tests, and the serial wall-clock phase passes 41 of 41.
+
+To check that a route failure still propagates through the concurrent runner, change one expected wire path in `scripts/route-cases.ts` and run `node --test test/*.test.mts .test-build/test/*.test.js`.
+S2.1, the S2 repeat and S6.2 each fail with `exact wire route` and the run exits 1.
+
 Acceptance request deadlines use child-process transport duration, separately from the bounded process watchdog.
 Persistent packaged sessions rearm that watchdog per command; missing responses identify the case, channel and child state without including inputs or payloads.
 
