@@ -600,11 +600,22 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       const hosted = entry !== executable
       const coverage = { union: 681, variants: 1285, admitted: 0, denied: 0 }
       const routes = [...routeCases(catalogues, operationPolicy)]
-      const lanes = hosted ? [primary] : await Promise.all(Array.from({ length: routeLanes }, async (_, index): Promise<Lane> => {
-        const lane: Lane = { response: success, activeCase: '', ledger: [], cases: [], transcripts: [], origin: '', diagnostics: join(scratch, `transport-${index}.jsonl`), priority: 10 }
-        lane.server = await startVendor(lane)
-        return lane
-      }))
+      const closeLane = (lane: Lane) => new Promise<void>(resolve => { lane.server!.close(() => resolve()); lane.server!.closeAllConnections() })
+      const startLanes = async () => {
+        const started = await Promise.allSettled(Array.from({ length: routeLanes }, async (_, index): Promise<Lane> => {
+          const lane: Lane = { response: success, activeCase: '', ledger: [], cases: [], transcripts: [], origin: '', diagnostics: join(scratch, `transport-${index}.jsonl`), priority: 10 }
+          lane.server = await startVendor(lane)
+          return lane
+        }))
+        const ready = started.flatMap(outcome => outcome.status === 'fulfilled' ? [outcome.value] : [])
+        const startFailure = started.find(outcome => outcome.status === 'rejected')
+        if (startFailure) {
+          await Promise.all(ready.map(closeLane))
+          throw startFailure.reason
+        }
+        return ready
+      }
+      const lanes = hosted ? [primary] : await startLanes()
       const runs: Pick<Lane, 'cases' | 'transcripts' | 'ledger'>[] = []
       const callables: boolean[] = []
       let next = 0
@@ -641,7 +652,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
           transcripts.push(...run.transcripts)
           ledger.push(...run.ledger)
         }
-        await Promise.all(lanes.map(lane => new Promise<void>(resolve => { lane.server!.close(() => resolve()); lane.server!.closeAllConnections() })))
+        await Promise.all(lanes.map(closeLane))
       }
       const failure = settled.find(outcome => outcome.status === 'rejected')
       if (failure) throw failure.reason
