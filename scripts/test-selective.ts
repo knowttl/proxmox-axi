@@ -2,11 +2,19 @@ import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+export type ChangeStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T' | 'U'
+
+export interface ChangedFile {
+  status: ChangeStatus
+  path: string
+  previousPath?: string
+}
+
 export type SelectivePlan =
-  | { mode: 'none', reason: string, changedFiles: string[], skippedTiers: string[] }
-  | { mode: 'docs-only', reason: string, changedFiles: string[], skippedTiers: string[] }
-  | { mode: 'selective', changedFiles: string[], concurrentMts: string[], concurrentTs: string[], wallClockTs: string[], skippedTiers: string[] }
-  | { mode: 'full', reason: string, triggerFiles: string[], changedFiles: string[] }
+  | { mode: 'none', reason: string, changedFiles: string[], skippedTiers: string[], requireNetns: false }
+  | { mode: 'docs-only', reason: string, changedFiles: string[], skippedTiers: string[], requireNetns: false }
+  | { mode: 'selective', changedFiles: string[], concurrentMts: string[], concurrentTs: string[], wallClockTs: string[], skippedTiers: string[], requireNetns: boolean }
+  | { mode: 'full', reason: string, triggerFiles: string[], changedFiles: string[], requireNetns: true }
 
 export const DOCS_ONLY_PATTERNS: readonly RegExp[] = [
   /^README\.md$/,
@@ -17,7 +25,14 @@ export const DOCS_ONLY_PATTERNS: readonly RegExp[] = [
   /^test\/fixtures\/README\.md$/,
 ]
 
+export const PUBLISHED_DOCS_FILES: readonly string[] = [
+  'README.md',
+  'docs/s4-contract.md',
+  'docs/s5-contract.md',
+]
+
 export const CORE_SOURCE_FILES: readonly string[] = [
+  'src/auth.ts',
   'src/cli.ts',
   'src/contract.ts',
   'src/credentials.ts',
@@ -62,14 +77,17 @@ export const SHARED_FALLBACK_FILES: readonly string[] = [
   'scripts/journal-lock-crash.ts',
   'scripts/netns.Dockerfile',
   'scripts/netns.ts',
+  'scripts/packaged-process.ts',
   'scripts/read-cases.ts',
   'scripts/read-journey.ts',
   'scripts/request-deadline.ts',
   'scripts/route-cases.ts',
+  'scripts/secret-journey.ts',
   'scripts/test-clock.ts',
   'scripts/test-compile-cache.ts',
   'scripts/test-selective.ts',
   'scripts/transport-observer.ts',
+  'scripts/write-journey.ts',
   'scripts/write-policy.ts',
 ]
 
@@ -81,33 +99,36 @@ export const SHARED_FALLBACK_PATTERNS: readonly RegExp[] = [
 ]
 
 export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
-  'src/auth.ts': [
-    'test/acceptance-credentials-reads.test.mts',
-    'test/acceptance-private-results.test.mts',
-    'test/s4-review.wall-clock.ts',
-  ],
   'src/duplex.ts': [
+    'test/acceptance-admission.test.mts',
+    'test/acceptance-native.test.mts',
     'test/acceptance-streams.test.mts',
     'test/contract.test.mts',
     'test/live-fixes.test.ts',
+    'test/package-contract.wall-clock.ts',
   ],
   'src/firewall-rules.ts': [
     'test/firewall-objects.test.ts',
     'test/firewall-options.test.ts',
     'test/firewall-rules.test.ts',
+    'test/package-contract.wall-clock.ts',
   ],
   'src/node-network.ts': [
     'test/node-network.test.ts',
+    'test/package-contract.wall-clock.ts',
     'test/retest-cli.test.mts',
     'test/retest-reads.test.mts',
   ],
   'src/transfer.ts': [
+    'test/acceptance-admission.test.mts',
+    'test/acceptance-native.test.mts',
     'test/acceptance-streams.test.mts',
     'test/acceptance-transfers.test.mts',
     'test/contract.test.mts',
     'test/guest-readiness.test.ts',
     'test/live-fixes.test.ts',
     'test/media.test.ts',
+    'test/package-contract.wall-clock.ts',
   ],
   'scripts/artium-host.ts': [
     'test/acceptance-artium.test.mts',
@@ -123,29 +144,17 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     'test/acceptance-native.test.mts',
     'test/package-contract.wall-clock.ts',
   ],
-  'scripts/packaged-process.ts': [
-    'test/acceptance-private-results.test.mts',
-    'test/acceptance-writes.test.mts',
-    'test/harness.test.ts',
-    'test/live-fixes.test.ts',
-    'test/s4-review.wall-clock.ts',
-  ],
-  'scripts/secret-journey.ts': [
-    'test/acceptance-private-results.test.mts',
-    'test/s4-review.wall-clock.ts',
-  ],
   'scripts/stream-journey.ts': [
+    'test/acceptance-admission.test.mts',
+    'test/acceptance-native.test.mts',
     'test/acceptance-streams.test.mts',
     'test/acceptance-transfers.test.mts',
-    'test/live-fixes.test.ts',
-  ],
-  'scripts/write-journey.ts': [
-    'test/acceptance-writes.test.mts',
     'test/live-fixes.test.ts',
   ],
 }
 
 const sharedFallbackSet = new Set(SHARED_FALLBACK_FILES)
+const publishedDocsSet = new Set(PUBLISHED_DOCS_FILES)
 
 function normalizePath(file: string): string {
   return file.replaceAll('\\', '/').replace(/^\.\//, '')
@@ -163,84 +172,187 @@ function isDirectTestFile(file: string): boolean {
   return /^test\/[^/]+\.(?:test\.m?ts|wall-clock\.ts)$/.test(file)
 }
 
+function isAcceptanceWrapper(file: string): boolean {
+  return /^test\/acceptance-[a-z-]+\.test\.mts$/.test(file)
+}
+
 function isSkillFile(file: string): boolean {
   return /^skills\/proxmox-axi\/.+$/.test(file)
 }
 
-export function planSelectiveTests(rawFiles: readonly string[]): SelectivePlan {
-  const changedFiles = [...new Set(rawFiles.map(normalizePath).filter(Boolean))].sort()
-  if (changedFiles.length === 0) {
-    return { mode: 'none', reason: 'no changes detected', changedFiles, skippedTiers: ['netns', 'wall-clock'] }
+function normalizeChange(entry: string | ChangedFile): ChangedFile {
+  if (typeof entry === 'string') return { status: 'M', path: normalizePath(entry) }
+  return {
+    status: entry.status,
+    path: normalizePath(entry.path),
+    ...(entry.previousPath ? { previousPath: normalizePath(entry.previousPath) } : {}),
   }
-  if (changedFiles.every(isDocsOnly)) {
-    return { mode: 'docs-only', reason: 'docs-only diff', changedFiles, skippedTiers: ['netns', 'wall-clock'] }
+}
+
+export function parseNameStatusZ(output: string): ChangedFile[] {
+  const tokens = output.split('\0')
+  const changes: ChangedFile[] = []
+  for (let index = 0; index < tokens.length;) {
+    const rawStatus = tokens[index++]
+    if (!rawStatus) break
+    const code = rawStatus[0] as ChangeStatus
+    if (code === 'R' || code === 'C') {
+      const previousPath = tokens[index++]
+      const path = tokens[index++]
+      if (previousPath && path) changes.push({ status: code, previousPath: normalizePath(previousPath), path: normalizePath(path) })
+    } else {
+      const path = tokens[index++]
+      if (path) changes.push({ status: code, path: normalizePath(path) })
+    }
   }
-  const sharedTriggers: string[] = []
-  const unmappedTriggers: string[] = []
+  return changes
+}
+
+export function buildStepEnv(requireNetns: boolean, baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (!requireNetns) return baseEnv
+  return { ...baseEnv, PROXMOX_AXI_TEST_REQUIRE_NETNS: '1' }
+}
+
+export function planSelectiveTests(rawEntries: readonly (string | ChangedFile)[]): SelectivePlan {
+  const changes = rawEntries.map(normalizeChange).filter(entry => entry.path.length > 0)
+  const changedFiles = [...new Set(changes.flatMap(entry => entry.previousPath ? [entry.previousPath, entry.path] : [entry.path]))].sort()
+  if (changes.length === 0) {
+    return { mode: 'none', reason: 'no changes detected', changedFiles, skippedTiers: ['netns', 'wall-clock'], requireNetns: false }
+  }
+  const sharedTriggers = new Set<string>()
+  const deletedTestTriggers = new Set<string>()
+  const deletedSourceTriggers = new Set<string>()
+  const unmappedTriggers = new Set<string>()
   const selected = new Set<string>()
-  for (const file of changedFiles) {
-    if (isDocsOnly(file)) continue
+  let hasNonDocsChange = false
+
+  const handleRemovedPath = (file: string, renamedTo?: string) => {
     if (isSharedFallback(file)) {
-      sharedTriggers.push(file)
-      continue
+      hasNonDocsChange = true
+      sharedTriggers.add(file)
+      return
+    }
+    if (publishedDocsSet.has(file)) {
+      hasNonDocsChange = true
+      selected.add('test/package-contract.wall-clock.ts')
+      return
+    }
+    if (isDocsOnly(file)) return
+    hasNonDocsChange = true
+    if (isSkillFile(file)) {
+      selected.add('test/package-contract.wall-clock.ts')
+      return
+    }
+    if (isDirectTestFile(file)) {
+      if (isAcceptanceWrapper(file) || !renamedTo || !isDirectTestFile(renamedTo)) {
+        deletedTestTriggers.add(file)
+      }
+      return
+    }
+    if (Object.hasOwn(LEAF_TEST_MAP, file)) {
+      deletedSourceTriggers.add(file)
+      return
+    }
+    unmappedTriggers.add(file)
+  }
+
+  const handlePresentPath = (file: string) => {
+    if (isDocsOnly(file)) return
+    hasNonDocsChange = true
+    if (isSharedFallback(file)) {
+      sharedTriggers.add(file)
+      return
     }
     if (isDirectTestFile(file)) {
       selected.add(file)
-      continue
+      return
     }
     if (isSkillFile(file)) {
       selected.add('test/package-contract.wall-clock.ts')
-      continue
+      return
     }
     const mapped = LEAF_TEST_MAP[file]
     if (mapped) {
       for (const testFile of mapped) selected.add(testFile)
+      return
+    }
+    unmappedTriggers.add(file)
+  }
+
+  for (const entry of changes) {
+    if (entry.status === 'D') {
+      handleRemovedPath(entry.path)
       continue
     }
-    unmappedTriggers.push(file)
+    if (entry.status === 'R' && entry.previousPath) {
+      handleRemovedPath(entry.previousPath, entry.path)
+      handlePresentPath(entry.path)
+      continue
+    }
+    if (entry.status === 'C' && entry.previousPath && isSharedFallback(entry.previousPath)) {
+      hasNonDocsChange = true
+      sharedTriggers.add(entry.previousPath)
+    }
+    handlePresentPath(entry.path)
   }
-  if (sharedTriggers.length > 0) {
-    return { mode: 'full', reason: 'shared or core file changed', triggerFiles: sharedTriggers, changedFiles }
+
+  if (!hasNonDocsChange) {
+    return { mode: 'docs-only', reason: 'docs-only diff', changedFiles, skippedTiers: ['netns', 'wall-clock'], requireNetns: false }
   }
-  if (unmappedTriggers.length > 0) {
-    return { mode: 'full', reason: 'unmapped file changed', triggerFiles: unmappedTriggers, changedFiles }
+  if (sharedTriggers.size > 0) {
+    return { mode: 'full', reason: 'shared or core file changed', triggerFiles: [...sharedTriggers].sort(), changedFiles, requireNetns: true }
+  }
+  if (deletedTestTriggers.size > 0) {
+    return { mode: 'full', reason: 'test file deleted or moved', triggerFiles: [...deletedTestTriggers].sort(), changedFiles, requireNetns: true }
+  }
+  if (deletedSourceTriggers.size > 0) {
+    return { mode: 'full', reason: 'mapped source file deleted or moved', triggerFiles: [...deletedSourceTriggers].sort(), changedFiles, requireNetns: true }
+  }
+  if (unmappedTriggers.size > 0) {
+    return { mode: 'full', reason: 'unmapped file changed', triggerFiles: [...unmappedTriggers].sort(), changedFiles, requireNetns: true }
   }
   const ordered = [...selected].sort()
   const concurrentMts = ordered.filter(file => file.endsWith('.test.mts'))
   const concurrentTs = ordered.filter(file => file.endsWith('.test.ts'))
   const wallClockTs = ordered.filter(file => file.endsWith('.wall-clock.ts'))
+  const requireNetns = concurrentMts.some(isAcceptanceWrapper)
   const skippedTiers: string[] = []
-  if (!concurrentMts.some(file => /^test\/acceptance-[a-z-]+\.test\.mts$/.test(file))) skippedTiers.push('netns')
+  if (!requireNetns) skippedTiers.push('netns')
   if (wallClockTs.length === 0) skippedTiers.push('wall-clock')
-  return { mode: 'selective', changedFiles, concurrentMts, concurrentTs, wallClockTs, skippedTiers }
+  return { mode: 'selective', changedFiles, concurrentMts, concurrentTs, wallClockTs, skippedTiers, requireNetns }
 }
 
-function gitLines(args: string[], cwd: string): { ok: boolean, lines: string[], stderr: string } {
+function gitRaw(args: string[], cwd: string): { ok: boolean, stdout: string, stderr: string } {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (result.status !== 0) {
-    return { ok: false, lines: [], stderr: (result.stderr || result.error?.message || '').trim() }
+    return { ok: false, stdout: '', stderr: (result.stderr || result.error?.message || '').trim() }
   }
-  return { ok: true, lines: result.stdout.split('\n').map(line => line.trim()).filter(Boolean), stderr: '' }
+  return { ok: true, stdout: result.stdout, stderr: '' }
 }
 
-function detectChangedFiles(base: string, cwd: string): { ok: boolean, files: string[], reason?: string } {
-  const mergeBase = gitLines(['merge-base', base, 'HEAD'], cwd)
-  if (!mergeBase.ok || !mergeBase.lines[0]) {
-    return { ok: false, files: [], reason: `cannot resolve merge-base with ${base}${mergeBase.stderr ? ` (${mergeBase.stderr})` : ''}` }
+function detectChangedFiles(base: string, cwd: string): { ok: boolean, changes: ChangedFile[], reason?: string } {
+  const mergeBase = gitRaw(['merge-base', base, 'HEAD'], cwd)
+  const baseCommit = mergeBase.stdout.trim()
+  if (!mergeBase.ok || !baseCommit) {
+    return { ok: false, changes: [], reason: `cannot resolve merge-base with ${base}${mergeBase.stderr ? ` (${mergeBase.stderr})` : ''}` }
   }
-  const diff = gitLines(['diff', '--name-only', mergeBase.lines[0]], cwd)
+  const diff = gitRaw(['diff', '--name-status', '--find-renames', '-z', baseCommit], cwd)
   if (!diff.ok) {
-    return { ok: false, files: [], reason: `git diff failed${diff.stderr ? ` (${diff.stderr})` : ''}` }
+    return { ok: false, changes: [], reason: `git diff failed${diff.stderr ? ` (${diff.stderr})` : ''}` }
   }
-  const untracked = gitLines(['ls-files', '--others', '--exclude-standard'], cwd)
+  const untracked = gitRaw(['ls-files', '--others', '--exclude-standard', '-z'], cwd)
   if (!untracked.ok) {
-    return { ok: false, files: [], reason: `git ls-files failed${untracked.stderr ? ` (${untracked.stderr})` : ''}` }
+    return { ok: false, changes: [], reason: `git ls-files failed${untracked.stderr ? ` (${untracked.stderr})` : ''}` }
   }
-  return { ok: true, files: [...diff.lines, ...untracked.lines] }
+  const untrackedChanges: ChangedFile[] = untracked.stdout
+    .split('\0')
+    .filter(Boolean)
+    .map(path => ({ status: 'A', path: normalizePath(path) }))
+  return { ok: true, changes: [...parseNameStatusZ(diff.stdout), ...untrackedChanges] }
 }
 
-function runStep(executable: string, args: string[], cwd: string): void {
-  const result = spawnSync(executable, args, { cwd, stdio: 'inherit', env: process.env })
+function runStep(executable: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env): void {
+  const result = spawnSync(executable, args, { cwd, stdio: 'inherit', env })
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
@@ -268,10 +380,10 @@ function main(): void {
   if (!detected.ok) {
     console.log(`test:selective: full-suite fallback (${detected.reason}).`)
     runStep('pnpm', ['lint'], root)
-    runStep('pnpm', ['test'], root)
+    runStep('pnpm', ['test'], root, buildStepEnv(true))
     return
   }
-  const plan = planSelectiveTests(detected.files)
+  const plan = planSelectiveTests(detected.changes)
   if (plan.mode === 'none') {
     console.log(`test:selective: no changes against ${base}; skipping tests (skipped tiers: ${plan.skippedTiers.join(', ')}).`)
     return
@@ -283,7 +395,7 @@ function main(): void {
   if (plan.mode === 'full') {
     console.log(`test:selective: full-suite fallback (${plan.reason}: ${plan.triggerFiles.join(', ')}).`)
     runStep('pnpm', ['lint'], root)
-    runStep('pnpm', ['test'], root)
+    runStep('pnpm', ['test'], root, buildStepEnv(true))
     return
   }
   const allSelected = [...plan.concurrentMts, ...plan.concurrentTs, ...plan.wallClockTs]
@@ -298,16 +410,17 @@ function main(): void {
     rmSync(new URL('../.test-build', import.meta.url), { recursive: true, force: true })
     runStep('pnpm', ['exec', 'tsc', '-p', 'tsconfig.test.json'], root)
   }
+  const stepEnv = buildStepEnv(plan.requireNetns)
   const concurrentTargets = [
     ...plan.concurrentMts,
     ...plan.concurrentTs.map(file => `.test-build/${file.replace(/\.ts$/, '.js')}`),
   ]
   if (concurrentTargets.length > 0) {
-    runStep(process.execPath, ['--import', './scripts/test-compile-cache.ts', '--test', ...concurrentTargets], root)
+    runStep(process.execPath, ['--import', './scripts/test-compile-cache.ts', '--test', ...concurrentTargets], root, stepEnv)
   }
   const wallClockTargets = plan.wallClockTs.map(file => `.test-build/${file.replace(/\.ts$/, '.js')}`)
   if (wallClockTargets.length > 0) {
-    runStep(process.execPath, ['--import', './scripts/test-compile-cache.ts', '--test', '--test-concurrency=1', ...wallClockTargets], root)
+    runStep(process.execPath, ['--import', './scripts/test-compile-cache.ts', '--test', '--test-concurrency=1', ...wallClockTargets], root, stepEnv)
   }
 }
 
