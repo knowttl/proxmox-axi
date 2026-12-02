@@ -36,7 +36,7 @@ Cases that need real time to expire without traffic can run concurrently with ge
 ### Local check timing
 
 The local check is `pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`, run in a fresh worktree as `nice -n 5 timeout 20m sh -c "<command>"`.
-It must finish under 15 minutes at typical load on the Windows WSL build host (24 logical CPUs, shared with other jobs).
+It must finish under 15 minutes at typical load on a 24 logical CPU build host shared with other jobs.
 Measured on that host with `/proc/loadavg` sampled every 10 seconds:
 
 | Run | Result | Wall clock | Mean load |

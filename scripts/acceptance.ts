@@ -150,7 +150,9 @@ async function runtimeFiles(directory: string, prefix = ''): Promise<Record<stri
 async function command(executable: string, args: string[], options: CommandOptions = {}): Promise<CommandResult> {
   const { timeoutMs = 60_000, onChild, priority, ...spawnOptions } = options
   const child = spawn(executable, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe', ...(onChild ? ['ipc' as const] : [])], ...spawnOptions })
-  if (priority && child.pid) setPriority(child.pid, Math.min(19, getPriority() + priority))
+  if (priority && child.pid) {
+    try { setPriority(child.pid, Math.min(19, getPriority() + priority)) } catch { }
+  }
   onChild?.(child)
   const stdout: Buffer[] = [], stderr: Buffer[] = []
   let bytes = 0
