@@ -23,6 +23,7 @@ The build is offline: tests use fakes only and never contact a real Proxmox node
 
 `pnpm test` clears `.test-build` before compiling, then runs test files concurrently using Node's default concurrency.
 Each `test/acceptance-*.test.mts` file registers the scenarios for its filename's group from `test/acceptance.mts`.
+The route scenarios (S2.1, the S2 repeat and S6.2) must each stay alone in their group so the runner schedules them as independent files, and registration fails otherwise.
 Inside a route scenario, `scripts/acceptance.ts` runs route cases through a fixed pool of lanes.
 Each lane owns its own fake vendor server, request ledger, transport diagnostics file and case records, and keeps each route's valid case before its invalid case.
 Lane records are merged back in route order after the pool settles, and the pool stops taking new routes after the first failure.
