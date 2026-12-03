@@ -37,6 +37,7 @@ export const CORE_SOURCE_FILES: readonly string[] = [
   'src/contract.ts',
   'src/credentials.ts',
   'src/errors.ts',
+  'src/firewall-rules.ts',
   'src/journal.ts',
   'src/presentation.ts',
   'src/private-file.ts',
@@ -106,18 +107,14 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     'test/contract.test.mts',
     'test/live-fixes.test.ts',
     'test/package-contract.wall-clock.ts',
-  ],
-  'src/firewall-rules.ts': [
-    'test/firewall-objects.test.ts',
-    'test/firewall-options.test.ts',
-    'test/firewall-rules.test.ts',
-    'test/package-contract.wall-clock.ts',
+    'test/s4-review.wall-clock.ts',
   ],
   'src/node-network.ts': [
     'test/node-network.test.ts',
     'test/package-contract.wall-clock.ts',
     'test/retest-cli.test.mts',
     'test/retest-reads.test.mts',
+    'test/s4-review.wall-clock.ts',
   ],
   'src/transfer.ts': [
     'test/acceptance-admission.test.mts',
@@ -129,6 +126,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     'test/live-fixes.test.ts',
     'test/media.test.ts',
     'test/package-contract.wall-clock.ts',
+    'test/s4-review.wall-clock.ts',
   ],
   'scripts/artium-host.ts': [
     'test/acceptance-artium.test.mts',
@@ -155,6 +153,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
 
 const sharedFallbackSet = new Set(SHARED_FALLBACK_FILES)
 const publishedDocsSet = new Set(PUBLISHED_DOCS_FILES)
+const mappedTestSet = new Set(Object.values(LEAF_TEST_MAP).flat())
 
 function normalizePath(file: string): string {
   return file.replaceAll('\\', '/').replace(/^\.\//, '')
@@ -244,7 +243,7 @@ export function planSelectiveTests(rawEntries: readonly (string | ChangedFile)[]
       return
     }
     if (isDirectTestFile(file)) {
-      if (isAcceptanceWrapper(file) || !renamedTo || !isDirectTestFile(renamedTo)) {
+      if (isAcceptanceWrapper(file) || mappedTestSet.has(file) || !renamedTo || !isDirectTestFile(renamedTo)) {
         deletedTestTriggers.add(file)
       }
       return
@@ -287,6 +286,11 @@ export function planSelectiveTests(rawEntries: readonly (string | ChangedFile)[]
     if (entry.status === 'R' && entry.previousPath) {
       handleRemovedPath(entry.previousPath, entry.path)
       handlePresentPath(entry.path)
+      continue
+    }
+    if (entry.status === 'T' && publishedDocsSet.has(entry.path)) {
+      hasNonDocsChange = true
+      selected.add('test/package-contract.wall-clock.ts')
       continue
     }
     if (entry.status === 'C' && entry.previousPath && isSharedFallback(entry.previousPath)) {

@@ -37,7 +37,7 @@ test('content-only docs edits skip all tests and report skipped tiers', () => {
   }
 })
 
-test('removing or renaming a published doc runs the package contract wall-clock test', () => {
+test('removing, renaming, or changing the type of a published doc runs the package contract wall-clock test', () => {
   for (const file of PUBLISHED_DOCS_FILES) {
     const deleted = planSelectiveTests([{ status: 'D', path: file }])
     assert.equal(deleted.mode, 'selective', `delete ${file}`)
@@ -49,6 +49,12 @@ test('removing or renaming a published doc runs the package contract wall-clock 
     assert.equal(renamed.mode, 'selective', `rename ${file}`)
     assert.deepEqual(renamed.wallClockTs, ['test/package-contract.wall-clock.ts'])
     assert.deepEqual(renamed.skippedTiers, ['netns'])
+
+    const typeChanged = planSelectiveTests([{ status: 'T', path: file }])
+    assert.equal(typeChanged.mode, 'selective', `typechange ${file}`)
+    assert.deepEqual(typeChanged.wallClockTs, ['test/package-contract.wall-clock.ts'])
+    assert.deepEqual(typeChanged.skippedTiers, ['netns'])
+    assert.equal(typeChanged.requireNetns, false)
   }
 })
 
@@ -62,22 +68,14 @@ test('skill markdown edits select the package contract wall-clock test', () => {
   assert.equal(plan.requireNetns, false)
 })
 
-test('leaf source files include transitive acceptance and package contract consumers', () => {
+test('leaf source files include transitive acceptance and wall-clock CLI consumers', () => {
   const network = planSelectiveTests(['src/node-network.ts'])
   assert.equal(network.mode, 'selective')
   assert.deepEqual(network.concurrentMts, ['test/retest-cli.test.mts', 'test/retest-reads.test.mts'])
   assert.deepEqual(network.concurrentTs, ['test/node-network.test.ts'])
-  assert.deepEqual(network.wallClockTs, ['test/package-contract.wall-clock.ts'])
+  assert.deepEqual(network.wallClockTs, ['test/package-contract.wall-clock.ts', 'test/s4-review.wall-clock.ts'])
   assert.deepEqual(network.skippedTiers, ['netns'])
   assert.equal(network.requireNetns, false)
-
-  const firewall = planSelectiveTests(['src/firewall-rules.ts'])
-  assert.equal(firewall.mode, 'selective')
-  assert.deepEqual(firewall.concurrentMts, [])
-  assert.deepEqual(firewall.concurrentTs, ['test/firewall-objects.test.ts', 'test/firewall-options.test.ts', 'test/firewall-rules.test.ts'])
-  assert.deepEqual(firewall.wallClockTs, ['test/package-contract.wall-clock.ts'])
-  assert.deepEqual(firewall.skippedTiers, ['netns'])
-  assert.equal(firewall.requireNetns, false)
 
   const duplex = planSelectiveTests(['src/duplex.ts'])
   assert.equal(duplex.mode, 'selective')
@@ -88,7 +86,7 @@ test('leaf source files include transitive acceptance and package contract consu
     'test/contract.test.mts',
   ])
   assert.deepEqual(duplex.concurrentTs, ['test/live-fixes.test.ts'])
-  assert.deepEqual(duplex.wallClockTs, ['test/package-contract.wall-clock.ts'])
+  assert.deepEqual(duplex.wallClockTs, ['test/package-contract.wall-clock.ts', 'test/s4-review.wall-clock.ts'])
   assert.deepEqual(duplex.skippedTiers, [])
   assert.equal(duplex.requireNetns, true)
 
@@ -153,6 +151,13 @@ test('deleting a test or acceptance wrapper falls back to full suite instead of 
   const renamedAcceptance = planSelectiveTests([{ status: 'R', previousPath: 'test/acceptance-native.test.mts', path: 'test/renamed.test.mts' }])
   assert.equal(renamedAcceptance.mode, 'full')
   assert.deepEqual(renamedAcceptance.triggerFiles, ['test/acceptance-native.test.mts'])
+
+  const renamedMapped = planSelectiveTests([
+    { status: 'M', path: 'src/node-network.ts' },
+    { status: 'R', previousPath: 'test/node-network.test.ts', path: 'test/node-network-v2.test.ts' },
+  ])
+  assert.equal(renamedMapped.mode, 'full')
+  assert.deepEqual(renamedMapped.triggerFiles, ['test/node-network.test.ts'])
 
   const renamedUnit = planSelectiveTests([{ status: 'R', previousPath: 'test/backups.test.ts', path: 'test/backups-v2.test.ts' }])
   assert.equal(renamedUnit.mode, 'selective')
