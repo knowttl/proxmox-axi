@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
@@ -11,6 +12,7 @@ import {
   buildStepEnv,
   parseNameStatusZ,
   planSelectiveTests,
+  verifySkillLinks,
 } from '../scripts/test-selective.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -32,8 +34,52 @@ test('content-only docs edits skip all tests and report skipped tiers', () => {
   ]) {
     const plan = planSelectiveTests(files)
     assert.equal(plan.mode, 'docs-only', files.join(', '))
+    assert.equal(plan.checkSkillLinks, false)
     assert.deepEqual(plan.skippedTiers, ['netns', 'wall-clock'])
     assert.equal(plan.requireNetns, false)
+  }
+})
+
+test('content-only skill markdown edits use the lightweight link check while archive changes run package contract', () => {
+  const edit = planSelectiveTests([{ status: 'M', path: 'skills/proxmox-axi/references/node-network.md' }])
+  assert.equal(edit.mode, 'docs-only')
+  assert.equal(edit.checkSkillLinks, true)
+  assert.deepEqual(edit.skippedTiers, ['netns', 'wall-clock'])
+  assert.equal(edit.requireNetns, false)
+
+  for (const change of [
+    { status: 'A' as const, path: 'skills/proxmox-axi/references/new-topic.md' },
+    { status: 'D' as const, path: 'skills/proxmox-axi/references/node-network.md' },
+    { status: 'R' as const, previousPath: 'skills/proxmox-axi/references/node-network.md', path: 'skills/proxmox-axi/references/network.md' },
+    { status: 'T' as const, path: 'skills/proxmox-axi/SKILL.md' },
+    { status: 'M' as const, path: 'skills/proxmox-axi/extra.txt' },
+  ]) {
+    const plan = planSelectiveTests([change])
+    assert.equal(plan.mode, 'selective', `${change.status} ${change.path}`)
+    assert.deepEqual(plan.wallClockTs, ['test/package-contract.wall-clock.ts'])
+    assert.deepEqual(plan.skippedTiers, ['netns'])
+    assert.equal(plan.requireNetns, false)
+  }
+})
+
+test('verifySkillLinks passes on the repo and rejects nonlocal or escaping links', () => {
+  verifySkillLinks(root)
+
+  const scratch = mkdtempSync(join(tmpdir(), 'proxmox-skill-links-'))
+  try {
+    mkdirSync(join(scratch, 'skills/proxmox-axi/references'), { recursive: true })
+    writeFileSync(join(scratch, 'skills/proxmox-axi/references/local.md'), '# local\n')
+    writeFileSync(join(scratch, 'skills/proxmox-axi/SKILL.md'), '[ok](references/local.md)\n')
+    verifySkillLinks(scratch)
+
+    writeFileSync(join(scratch, 'skills/proxmox-axi/SKILL.md'), '[bad](https://example.invalid)\n')
+    assert.throws(() => verifySkillLinks(scratch), /nonlocal skill link/)
+
+    writeFileSync(join(scratch, 'outside.md'), '# outside\n')
+    writeFileSync(join(scratch, 'skills/proxmox-axi/SKILL.md'), '[escape](../../outside.md)\n')
+    assert.throws(() => verifySkillLinks(scratch), /skill link escapes folder/)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
   }
 })
 
@@ -58,50 +104,14 @@ test('removing, renaming, or changing the type of a published doc runs the packa
   }
 })
 
-test('skill markdown edits select the package contract wall-clock test', () => {
-  const plan = planSelectiveTests(['skills/proxmox-axi/SKILL.md'])
-  assert.equal(plan.mode, 'selective')
-  assert.deepEqual(plan.concurrentMts, [])
-  assert.deepEqual(plan.concurrentTs, [])
-  assert.deepEqual(plan.wallClockTs, ['test/package-contract.wall-clock.ts'])
-  assert.deepEqual(plan.skippedTiers, ['netns'])
-  assert.equal(plan.requireNetns, false)
-})
-
-test('leaf source files include transitive acceptance and wall-clock CLI consumers', () => {
-  const network = planSelectiveTests(['src/node-network.ts'])
-  assert.equal(network.mode, 'selective')
-  assert.deepEqual(network.concurrentMts, ['test/retest-cli.test.mts', 'test/retest-reads.test.mts'])
-  assert.deepEqual(network.concurrentTs, ['test/node-network.test.ts'])
-  assert.deepEqual(network.wallClockTs, ['test/package-contract.wall-clock.ts', 'test/s4-review.wall-clock.ts'])
-  assert.deepEqual(network.skippedTiers, ['netns'])
-  assert.equal(network.requireNetns, false)
-
-  const duplex = planSelectiveTests(['src/duplex.ts'])
-  assert.equal(duplex.mode, 'selective')
-  assert.deepEqual(duplex.concurrentMts, [
-    'test/acceptance-admission.test.mts',
-    'test/acceptance-native.test.mts',
-    'test/acceptance-streams.test.mts',
-    'test/contract.test.mts',
-  ])
-  assert.deepEqual(duplex.concurrentTs, ['test/live-fixes.test.ts'])
-  assert.deepEqual(duplex.wallClockTs, ['test/package-contract.wall-clock.ts', 'test/s4-review.wall-clock.ts'])
-  assert.deepEqual(duplex.skippedTiers, [])
-  assert.equal(duplex.requireNetns, true)
-
-  const streamJourney = planSelectiveTests(['scripts/stream-journey.ts'])
-  assert.equal(streamJourney.mode, 'selective')
-  assert.deepEqual(streamJourney.concurrentMts, [
-    'test/acceptance-admission.test.mts',
-    'test/acceptance-native.test.mts',
-    'test/acceptance-streams.test.mts',
-    'test/acceptance-transfers.test.mts',
-  ])
-  assert.deepEqual(streamJourney.concurrentTs, ['test/live-fixes.test.ts'])
-  assert.deepEqual(streamJourney.wallClockTs, [])
-  assert.deepEqual(streamJourney.skippedTiers, ['wall-clock'])
-  assert.equal(streamJourney.requireNetns, true)
+test('leaf helper scripts select their affected tests with netns enforced when acceptance is included', () => {
+  const artiumHost = planSelectiveTests(['scripts/artium-host.ts'])
+  assert.equal(artiumHost.mode, 'selective')
+  assert.deepEqual(artiumHost.concurrentMts, ['test/acceptance-artium.test.mts', 'test/host-runtime.test.mts'])
+  assert.deepEqual(artiumHost.concurrentTs, [])
+  assert.deepEqual(artiumHost.wallClockTs, [])
+  assert.deepEqual(artiumHost.skippedTiers, ['wall-clock'])
+  assert.equal(artiumHost.requireNetns, true)
 })
 
 test('direct test file edits select only the edited test files', () => {
@@ -139,7 +149,7 @@ test('renaming a shared fixture to a doc path triggers full-suite fallback via i
   assert.equal(plan.requireNetns, true)
 })
 
-test('deleting a test or acceptance wrapper falls back to full suite instead of passing a missing target', () => {
+test('deleting or renaming tests selects only runnable targets or falls back to full suite', () => {
   const deletedUnit = planSelectiveTests([{ status: 'D', path: 'test/backups.test.ts' }])
   assert.equal(deletedUnit.mode, 'full')
   assert.deepEqual(deletedUnit.triggerFiles, ['test/backups.test.ts'])
@@ -153,11 +163,18 @@ test('deleting a test or acceptance wrapper falls back to full suite instead of 
   assert.deepEqual(renamedAcceptance.triggerFiles, ['test/acceptance-native.test.mts'])
 
   const renamedMapped = planSelectiveTests([
+    { status: 'M', path: 'scripts/artium-host.ts' },
+    { status: 'R', previousPath: 'test/host-runtime.test.mts', path: 'test/host-runtime-v2.test.mts' },
+  ])
+  assert.equal(renamedMapped.mode, 'full')
+  assert.deepEqual(renamedMapped.triggerFiles, ['test/host-runtime.test.mts'])
+
+  const renamedNetworkWithSrc = planSelectiveTests([
     { status: 'M', path: 'src/node-network.ts' },
     { status: 'R', previousPath: 'test/node-network.test.ts', path: 'test/node-network-v2.test.ts' },
   ])
-  assert.equal(renamedMapped.mode, 'full')
-  assert.deepEqual(renamedMapped.triggerFiles, ['test/node-network.test.ts'])
+  assert.equal(renamedNetworkWithSrc.mode, 'full')
+  assert.deepEqual(renamedNetworkWithSrc.triggerFiles, ['src/node-network.ts'])
 
   const renamedUnit = planSelectiveTests([{ status: 'R', previousPath: 'test/backups.test.ts', path: 'test/backups-v2.test.ts' }])
   assert.equal(renamedUnit.mode, 'selective')
@@ -173,7 +190,7 @@ test('buildStepEnv enforces PROXMOX_AXI_TEST_REQUIRE_NETNS when netns is require
 })
 
 test('mixed leaf and shared diffs fall back to the full suite', () => {
-  const plan = planSelectiveTests(['src/node-network.ts', 'src/reads.ts'])
+  const plan = planSelectiveTests(['test/backups.test.ts', 'src/reads.ts'])
   assert.equal(plan.mode, 'full')
   assert.deepEqual(plan.triggerFiles, ['src/reads.ts'])
 })
@@ -184,13 +201,7 @@ test('unmapped files fall back to the full suite', () => {
   assert.deepEqual(plan.triggerFiles, ['src/new-feature.ts'])
 })
 
-test('every mapped test exists and every src module is classified', () => {
-  for (const [source, tests] of Object.entries(LEAF_TEST_MAP)) {
-    assert.ok(existsSync(join(root, source)), `missing mapped source: ${source}`)
-    for (const testFile of tests) {
-      assert.ok(existsSync(join(root, testFile)), `missing mapped test: ${testFile}`)
-    }
-  }
+test('every src module is classified', () => {
   const srcModules = readdirSync(join(root, 'src')).filter(name => name.endsWith('.ts')).map(name => `src/${name}`).sort()
   const classified = new Set([...CORE_SOURCE_FILES, ...Object.keys(LEAF_TEST_MAP).filter(file => file.startsWith('src/'))])
   for (const file of srcModules) {

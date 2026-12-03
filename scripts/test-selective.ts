@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { rmSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export type ChangeStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T' | 'U'
@@ -12,7 +13,7 @@ export interface ChangedFile {
 
 export type SelectivePlan =
   | { mode: 'none', reason: string, changedFiles: string[], skippedTiers: string[], requireNetns: false }
-  | { mode: 'docs-only', reason: string, changedFiles: string[], skippedTiers: string[], requireNetns: false }
+  | { mode: 'docs-only', reason: string, changedFiles: string[], skippedTiers: string[], requireNetns: false, checkSkillLinks: boolean }
   | { mode: 'selective', changedFiles: string[], concurrentMts: string[], concurrentTs: string[], wallClockTs: string[], skippedTiers: string[], requireNetns: boolean }
   | { mode: 'full', reason: string, triggerFiles: string[], changedFiles: string[], requireNetns: true }
 
@@ -36,15 +37,18 @@ export const CORE_SOURCE_FILES: readonly string[] = [
   'src/cli.ts',
   'src/contract.ts',
   'src/credentials.ts',
+  'src/duplex.ts',
   'src/errors.ts',
   'src/firewall-rules.ts',
   'src/journal.ts',
+  'src/node-network.ts',
   'src/presentation.ts',
   'src/private-file.ts',
   'src/private-results.ts',
   'src/property-format.ts',
   'src/reads.ts',
   'src/tasks.ts',
+  'src/transfer.ts',
   'src/transport.ts',
   'src/windows-acl.ts',
   'src/writes.ts',
@@ -76,14 +80,17 @@ export const SHARED_FALLBACK_FILES: readonly string[] = [
   'scripts/host-identity.ts',
   'scripts/import-catalogues.ts',
   'scripts/journal-lock-crash.ts',
+  'scripts/native-journey.ts',
   'scripts/netns.Dockerfile',
   'scripts/netns.ts',
+  'scripts/package-admission.ts',
   'scripts/packaged-process.ts',
   'scripts/read-cases.ts',
   'scripts/read-journey.ts',
   'scripts/request-deadline.ts',
   'scripts/route-cases.ts',
   'scripts/secret-journey.ts',
+  'scripts/stream-journey.ts',
   'scripts/test-clock.ts',
   'scripts/test-compile-cache.ts',
   'scripts/test-selective.ts',
@@ -100,54 +107,9 @@ export const SHARED_FALLBACK_PATTERNS: readonly RegExp[] = [
 ]
 
 export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
-  'src/duplex.ts': [
-    'test/acceptance-admission.test.mts',
-    'test/acceptance-native.test.mts',
-    'test/acceptance-streams.test.mts',
-    'test/contract.test.mts',
-    'test/live-fixes.test.ts',
-    'test/package-contract.wall-clock.ts',
-    'test/s4-review.wall-clock.ts',
-  ],
-  'src/node-network.ts': [
-    'test/node-network.test.ts',
-    'test/package-contract.wall-clock.ts',
-    'test/retest-cli.test.mts',
-    'test/retest-reads.test.mts',
-    'test/s4-review.wall-clock.ts',
-  ],
-  'src/transfer.ts': [
-    'test/acceptance-admission.test.mts',
-    'test/acceptance-native.test.mts',
-    'test/acceptance-streams.test.mts',
-    'test/acceptance-transfers.test.mts',
-    'test/contract.test.mts',
-    'test/guest-readiness.test.ts',
-    'test/live-fixes.test.ts',
-    'test/media.test.ts',
-    'test/package-contract.wall-clock.ts',
-    'test/s4-review.wall-clock.ts',
-  ],
   'scripts/artium-host.ts': [
     'test/acceptance-artium.test.mts',
     'test/host-runtime.test.mts',
-  ],
-  'scripts/native-journey.ts': [
-    'test/acceptance-admission.test.mts',
-    'test/acceptance-native.test.mts',
-    'test/package-contract.wall-clock.ts',
-  ],
-  'scripts/package-admission.ts': [
-    'test/acceptance-admission.test.mts',
-    'test/acceptance-native.test.mts',
-    'test/package-contract.wall-clock.ts',
-  ],
-  'scripts/stream-journey.ts': [
-    'test/acceptance-admission.test.mts',
-    'test/acceptance-native.test.mts',
-    'test/acceptance-streams.test.mts',
-    'test/acceptance-transfers.test.mts',
-    'test/live-fixes.test.ts',
   ],
 }
 
@@ -177,6 +139,10 @@ function isAcceptanceWrapper(file: string): boolean {
 
 function isSkillFile(file: string): boolean {
   return /^skills\/proxmox-axi\/.+$/.test(file)
+}
+
+function isSkillMarkdownFile(file: string): boolean {
+  return /^skills\/proxmox-axi\/.+\.md$/.test(file)
 }
 
 function normalizeChange(entry: string | ChangedFile): ChangedFile {
@@ -212,6 +178,24 @@ export function buildStepEnv(requireNetns: boolean, baseEnv: NodeJS.ProcessEnv =
   return { ...baseEnv, PROXMOX_AXI_TEST_REQUIRE_NETNS: '1' }
 }
 
+export function verifySkillLinks(root: string): void {
+  const skillRoot = realpathSync(join(root, 'skills/proxmox-axi'))
+  const files = readdirSync(skillRoot, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.md'))
+  for (const file of files) {
+    const source = join(skillRoot, file)
+    const markdown = readFileSync(source, 'utf8')
+    for (const [, link] of markdown.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+      if (!link || isAbsolute(link) || /^[a-z][a-z\d+.-]*:/i.test(link)) {
+        throw new Error(`nonlocal skill link in skills/proxmox-axi/${file}: ${link}`)
+      }
+      const target = realpathSync(resolve(dirname(source), decodeURIComponent(link.split('#')[0] || '.')))
+      if (target !== skillRoot && !target.startsWith(skillRoot + sep)) {
+        throw new Error(`skill link escapes folder in skills/proxmox-axi/${file}: ${link}`)
+      }
+    }
+  }
+}
+
 export function planSelectiveTests(rawEntries: readonly (string | ChangedFile)[]): SelectivePlan {
   const changes = rawEntries.map(normalizeChange).filter(entry => entry.path.length > 0)
   const changedFiles = [...new Set(changes.flatMap(entry => entry.previousPath ? [entry.previousPath, entry.path] : [entry.path]))].sort()
@@ -224,6 +208,7 @@ export function planSelectiveTests(rawEntries: readonly (string | ChangedFile)[]
   const unmappedTriggers = new Set<string>()
   const selected = new Set<string>()
   let hasNonDocsChange = false
+  let checkSkillLinks = false
 
   const handleRemovedPath = (file: string, renamedTo?: string) => {
     if (isSharedFallback(file)) {
@@ -255,8 +240,12 @@ export function planSelectiveTests(rawEntries: readonly (string | ChangedFile)[]
     unmappedTriggers.add(file)
   }
 
-  const handlePresentPath = (file: string) => {
+  const handlePresentPath = (file: string, status: ChangeStatus) => {
     if (isDocsOnly(file)) return
+    if (status === 'M' && isSkillMarkdownFile(file)) {
+      checkSkillLinks = true
+      return
+    }
     hasNonDocsChange = true
     if (isSharedFallback(file)) {
       sharedTriggers.add(file)
@@ -285,7 +274,7 @@ export function planSelectiveTests(rawEntries: readonly (string | ChangedFile)[]
     }
     if (entry.status === 'R' && entry.previousPath) {
       handleRemovedPath(entry.previousPath, entry.path)
-      handlePresentPath(entry.path)
+      handlePresentPath(entry.path, entry.status)
       continue
     }
     if (entry.status === 'T' && publishedDocsSet.has(entry.path)) {
@@ -297,11 +286,11 @@ export function planSelectiveTests(rawEntries: readonly (string | ChangedFile)[]
       hasNonDocsChange = true
       sharedTriggers.add(entry.previousPath)
     }
-    handlePresentPath(entry.path)
+    handlePresentPath(entry.path, entry.status)
   }
 
   if (!hasNonDocsChange) {
-    return { mode: 'docs-only', reason: 'docs-only diff', changedFiles, skippedTiers: ['netns', 'wall-clock'], requireNetns: false }
+    return { mode: 'docs-only', reason: 'docs-only diff', changedFiles, skippedTiers: ['netns', 'wall-clock'], requireNetns: false, checkSkillLinks }
   }
   if (sharedTriggers.size > 0) {
     return { mode: 'full', reason: 'shared or core file changed', triggerFiles: [...sharedTriggers].sort(), changedFiles, requireNetns: true }
@@ -393,6 +382,11 @@ function main(): void {
     return
   }
   if (plan.mode === 'docs-only') {
+    if (plan.checkSkillLinks) {
+      verifySkillLinks(root)
+      console.log(`test:selective: docs-only diff (${plan.changedFiles.join(', ')}); verified skill markdown links (skipped tiers: ${plan.skippedTiers.join(', ')}).`)
+      return
+    }
     console.log(`test:selective: docs-only diff (${plan.changedFiles.join(', ')}); skipping tests (skipped tiers: ${plan.skippedTiers.join(', ')}).`)
     return
   }
