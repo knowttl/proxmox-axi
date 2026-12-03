@@ -44,7 +44,7 @@ export interface Contract {
 const contractsDir = fileURLToPath(new URL('./contracts', import.meta.url))
 const releasePattern = /^[a-z0-9][a-z0-9.-]*$/
 const contractCache = new Map<string, Contract | undefined>()
-const routesCache = new Map<string, { list: { method: string, path: string, callable: boolean }[], keys: Set<string> }>()
+const routesCache = new Map<string, { method: string, path: string, callable: boolean }[]>()
 
 const invalid = () => new Failure('INVALID_INPUT', 'Input does not match the selected vendor contract.', 'Use schema <method> <template> --catalogue <release> to inspect parameters.', 2)
 
@@ -56,34 +56,26 @@ function routeFileName(method: string, path: string): string {
   return `${createHash('sha256').update(`${method}\0${path}`).digest('hex').slice(0, 32)}.json`
 }
 
-function loadReleaseRoutes(release: string): { list: { method: string, path: string, callable: boolean }[], keys: Set<string> } {
+export function listContracts(release: string): { method: string, path: string, callable: boolean }[] {
   const cached = routesCache.get(release)
   if (cached) return cached
-  if (!releasePattern.test(release)) return { list: [], keys: new Set() }
+  if (!releasePattern.test(release)) return []
   try {
     const parsed = JSON.parse(readFileSync(join(contractsDir, release, 'routes.json'), 'utf8')) as [string, string, boolean][]
-    const entry = {
-      list: parsed.map(([method, path, callable]) => ({ method, path, callable })),
-      keys: new Set(parsed.map(([method, path]) => `${method}\0${path}`)),
-    }
-    routesCache.set(release, entry)
-    return entry
+    const list = parsed.map(([method, path, callable]) => ({ method, path, callable }))
+    routesCache.set(release, list)
+    return list
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      const empty = { list: [], keys: new Set<string>() }
-      routesCache.set(release, empty)
-      return empty
+      routesCache.set(release, [])
+      return []
     }
     throw error
   }
 }
 
 export function hasContract(method: string, path: string, release: string): boolean {
-  return loadReleaseRoutes(release).keys.has(`${normalizeVerb(method)}\0${path}`)
-}
-
-export function listContracts(release: string): { method: string, path: string, callable: boolean }[] {
-  return loadReleaseRoutes(release).list
+  return findContract(method, path, release) !== undefined
 }
 
 export function findContract(method: string, path: string, release: string): Contract | undefined {
