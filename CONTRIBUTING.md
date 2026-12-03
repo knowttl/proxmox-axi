@@ -38,41 +38,17 @@ Cases that need real time to expire without traffic can run concurrently with ge
 The local check is `pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`, run as `nice -n 5 timeout 20m sh -c "<command>"`.
 `pnpm test` must finish under 5 minutes (300 s) at typical load.
 
-#### CLI startup indexing and `firewall-rules` release concurrency (same-host `pnpm test:selective`, 24 logical CPUs, Node v24.21.0)
+#### Per-route contract files, standalone profile validator, and `firewall-rules` release concurrency
 
-`pnpm build` emits `dist/contracts-index.json` (UTF-8 byte offsets into `dist/contracts.json`) so each CLI invocation reads only the single contract it needs instead of parsing 11 MB of JSON, `src/credentials.ts` validates profiles directly against the `src/profile-schema.json` rules without loading `ajv` at CLI startup (cutting single-spawn route CLI latency from 137.4 ms to 47.4 ms), and `test/firewall-rules.test.ts` runs its two independent releases (`legacy-8.2.7` and `published-current`) concurrently with isolated servers, state, configs and logs, settling both lanes before rethrowing any failure.
+`pnpm build` writes one self-contained JSON file per `(release, method, path)` plus a per-release `routes.json` and `releases.json` into a temporary directory and swaps `dist/contracts` into place atomically, so each CLI invocation reads only the single contract file it needs instead of parsing 11 MB of JSON, and a missing route file is treated as a definite miss only when that generation's route list omits it.
+`node scripts/generate.ts` also emits an Ajv standalone validation module (`src/profile-validator.js`, copied to `dist/profile-validator.js` at build) directly from `src/profile-schema.json` with `node scripts/generate.ts --check` failing if it is stale, so the CLI imports only the generated module at runtime and never loads `ajv`.
+`test/firewall-rules.test.ts` runs its two independent releases (`legacy-8.2.7` and `published-current`) concurrently with isolated servers, state, configs and logs, settling both lanes before rethrowing any failure.
 
-Measured with `pnpm test:selective` (`pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`) on the same 24-CPU Linux host (Node v24.21.0); the docs-only commit that records this table makes no code or test changes after `a338f2e`:
+Baseline same-host `pnpm test:selective` comparison on a 24-CPU Linux host (Node v24.21.0) showed wall time dropping from 511.73 s (`main` `8cda488`, 1-min load 18.48 -> 6.38) to 187.63 s (1-min load 3.05 -> 18.72).
+With the atomic per-route contract store and build-generated standalone validator, interleaved per-spawn CLI latency on a busy 12-CPU Linux host (Node v24.21.0, 20 iterations, 1-min load 56.36 -> 50.66) dropped from 730.3 ms median (731.0 ms mean) to 298.1 ms median (324.1 ms mean) for `get /version` and from 637.3 ms median (677.1 ms mean) to 176.5 ms median (222.3 ms mean) for an invalid route (`get /unknown-new-route`).
 
-| Run | Commit | Command | Result | Wall clock | Build + lint + test tsc | Concurrent phase | Serial wall-clock phase | 1-min load (start -> end) |
-|---|---|---|---|---|---|---|---|---|
-| Before | `main` `8cda488` | `pnpm test:selective` | passed | 511.73 s | ~15.87 s | 441.30 s | 54.55 s | 18.48 -> 6.38 |
-| After | `a338f2e` | `pnpm test:selective` | passed | 187.63 s | ~11.24 s | 136.65 s | 39.73 s | 3.05 -> 18.72 |
-
-Slowest top-level tests (`8cda488` -> `a338f2e`):
-- `test/firewall-rules.test.ts` (`ordered firewall changes...`): 441.10 s -> 108.40 s
-- `test/acceptance-admission.test.mts` (S6.2): 374.43 s -> 136.40 s
-- `test/acceptance-routes-repeat.test.mts` (S2 repeat): 289.89 s -> 86.65 s
-- `test/acceptance-native.test.mts` (S6.1): 282.91 s -> 99.98 s
-- `test/acceptance-streams.test.mts` (S5.2): 278.55 s -> 96.17 s
-- `test/acceptance-routes.test.mts` (S2.1): 276.31 s -> 80.90 s
-- `test/acceptance-transfers.test.mts` (S5.1): 252.37 s -> 89.30 s
-- `test/acceptance-private-results.test.mts` (S4): 234.90 s -> 84.19 s
-- `test/live-fixes.test.ts`: 222.43 s -> 72.30 s
-- `test/acceptance-writes.test.mts` (S3.2): 205.25 s -> 74.78 s
-- `test/firewall-objects.test.ts`: 187.23 s -> 57.05 s
-- `test/guest-settings.test.ts`: 153.06 s -> 33.71 s
-- `test/package-contract.wall-clock.ts`: 41.36 s -> 27.56 s
-
-Comparing all 1,035 reported test/subtest result lines (durations stripped, sorted) between `8cda488` and `a338f2e` produces 0 diffs, with identical files, names, skips and counts:
-
-| Phase | Tests | Pass | Fail | Cancelled | Skipped |
-|---|---|---|---|---|---|
-| Concurrent | 1,018 | 994 | 0 | 0 | 24 |
-| Serial wall-clock | 41 | 41 | 0 | 0 | 0 |
-
-The 24 skipped tests are the Artium fixture tests in both runs.
-A seeded failing assertion in `test/error-response.test.mts` (`status + 1`) caused the full suite to exit `1` (`ERR_ASSERTION`) before being reverted.
+Full `pnpm test:selective` runs pass with 0 failures and preserve all 1,059 baseline tests (including 24 skipped Artium fixture tests) plus 2 added tests for atomic contract-store rebuild interruption and standalone validator parity (1,061 total: 1,020 concurrent with 996 passed and 24 skipped, plus 41 serial wall-clock tests passed).
+A seeded failing assertion in `test/error-response.test.mts` (`status + 1`) exits `1` (`ERR_ASSERTION`).
 
 Earlier lane-pool comparison on the same 24-CPU host (Node 24.14.0, fresh detached worktrees):
 

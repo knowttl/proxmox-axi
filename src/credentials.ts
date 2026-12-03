@@ -3,6 +3,7 @@ import { isAbsolute, join } from 'node:path'
 import { Failure } from './errors.js'
 import { readPrivateFile } from './private-file.js'
 import { PrivateResults } from './private-results.js'
+import validateProfileSchema from './profile-validator.js'
 
 export type SecretRef = { env: string } | { file: string }
 interface Profile { auth: 'api-token' | 'ticket' | 'password', origin: string, tokenId?: string, userId?: string, token?: SecretRef,
@@ -22,67 +23,8 @@ export interface Credentials {
   diagnostics: { profile: string, source: string, tokenSource: string }
 }
 
-const profileKeys = new Set(['auth', 'origin', 'tokenId', 'token', 'userId', 'ticket', 'csrfPreventionToken', 'password', 'otp', 'caBundle', 'certificatePin', 'writes'])
-const originPattern = /^https:\/\/[^/?#@]+$/
-const tokenIdPattern = /^[^\s:/@!=]+@[A-Za-z][A-Za-z0-9._-]*![A-Za-z][A-Za-z0-9._-]*$/
-const asciiVisiblePattern = /^[\x21-\x7e]+$/
-const userIdPattern = /^[^\s:/@!=]+@[A-Za-z][A-Za-z0-9._-]*$/
-const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/
-const sha256Pattern = /^[a-fA-F0-9]{64}$/
-const operationIdPattern = /^OP-(GET|POST|PUT|DELETE)-[A-Za-z0-9-]+$/
-const forbiddenByAuth: Record<Profile['auth'], readonly string[]> = {
-  'api-token': ['userId', 'ticket', 'csrfPreventionToken', 'password', 'otp'],
-  ticket: ['tokenId', 'token', 'password', 'otp'],
-  password: ['tokenId', 'token', 'ticket', 'csrfPreventionToken'],
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isSecretRef(value: unknown): value is SecretRef {
-  if (!isPlainObject(value)) return false
-  const keys = Object.keys(value)
-  if (keys.length !== 1) return false
-  if (keys[0] === 'env') return typeof value.env === 'string' && envNamePattern.test(value.env)
-  if (keys[0] === 'file') return typeof value.file === 'string' && value.file.length >= 1
-  return false
-}
-
-// Mirrors src/profile-schema.json without loading Ajv on every CLI invocation.
 function validateProfile(value: unknown): value is Profile {
-  if (!isPlainObject(value)) return false
-  for (const key of Object.keys(value)) if (!profileKeys.has(key)) return false
-  if (value.auth !== 'api-token' && value.auth !== 'ticket' && value.auth !== 'password') return false
-  if (typeof value.origin !== 'string' || !originPattern.test(value.origin)) return false
-  if (value.auth === 'api-token' ? !Object.hasOwn(value, 'tokenId') : !Object.hasOwn(value, 'userId')) return false
-  for (const key of forbiddenByAuth[value.auth]) if (Object.hasOwn(value, key)) return false
-  if (Object.hasOwn(value, 'tokenId') && (typeof value.tokenId !== 'string' || [...value.tokenId].length > 256 || !tokenIdPattern.test(value.tokenId) || !asciiVisiblePattern.test(value.tokenId))) return false
-  if (Object.hasOwn(value, 'userId') && (typeof value.userId !== 'string' || [...value.userId].length > 64 || !userIdPattern.test(value.userId))) return false
-  for (const key of ['token', 'ticket', 'csrfPreventionToken', 'password', 'otp'] as const) {
-    if (Object.hasOwn(value, key) && !isSecretRef(value[key])) return false
-  }
-  if (Object.hasOwn(value, 'caBundle') && (typeof value.caBundle !== 'string' || value.caBundle.length < 1)) return false
-  if (Object.hasOwn(value, 'certificatePin')) {
-    const pin = value.certificatePin
-    if (!isPlainObject(pin)) return false
-    for (const key of Object.keys(pin)) if (key !== 'sha256' && key !== 'origin' && key !== 'replaceHostname') return false
-    if (typeof pin.sha256 !== 'string' || !sha256Pattern.test(pin.sha256)) return false
-    if (typeof pin.origin !== 'string' || !originPattern.test(pin.origin)) return false
-    if (Object.hasOwn(pin, 'replaceHostname') && typeof pin.replaceHostname !== 'boolean') return false
-  }
-  if (Object.hasOwn(value, 'writes')) {
-    const writes = value.writes
-    if (!isPlainObject(writes)) return false
-    const keys = Object.keys(writes)
-    if (keys.length !== 1 || keys[0] !== 'operations' || !Array.isArray(writes.operations) || writes.operations.length > 681) return false
-    const seen = new Set<string>()
-    for (const op of writes.operations) {
-      if (typeof op !== 'string' || !operationIdPattern.test(op) || seen.has(op)) return false
-      seen.add(op)
-    }
-  }
-  return true
+  return validateProfileSchema(value)
 }
 const invalid = () => new Failure('CONFIG_INVALID', 'Invalid authentication profile or configuration.', 'Use one explicit authentication branch with SecretRefs; see proxmox-axi get --help.')
 

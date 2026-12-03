@@ -1,49 +1,23 @@
 import type { Contract, VendorSchema } from '../src/contract.ts'
 import type { OperationPolicy } from './route-cases.ts'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { Ajv } from 'ajv'
+import standaloneCode from 'ajv/dist/standalone/index.js'
+import ucs2lengthModule from 'ajv/dist/runtime/ucs2length.js'
 import { captures, replay, routeKey, compareCatalogues } from './catalogue.ts'
 import { reviewWrite } from './write-policy.ts'
 import { namedFormatPattern, parameterProperties, propertyFormatPattern } from '../src/property-format.ts'
+import { writeContractStore } from '../src/contract-store.ts'
 
-if (process.argv.includes('--index')) {
+if (process.argv.includes('--dist')) {
   const root = new URL('../', import.meta.url)
-  const buf = readFileSync(new URL('dist/contracts.json', root))
-  const key = buf.indexOf('"contracts"')
-  assert.ok(key >= 0, 'dist/contracts.json missing "contracts" key')
-  const openBracket = buf.indexOf(0x5b, key) // '['
-  assert.ok(openBracket >= 0, 'dist/contracts.json missing contracts array')
-  const byRelease: Record<string, [string, string, number, number, boolean][]> = {}
-  let inString = false, escape = false, depth = 0, start = -1, count = 0
-  for (let i = openBracket + 1; i < buf.length; i++) {
-    const byte = buf[i]!
-    if (inString) {
-      if (escape) escape = false
-      else if (byte === 0x5c) escape = true // '\'
-      else if (byte === 0x22) inString = false // '"'
-      continue
-    }
-    if (byte === 0x22) { inString = true; continue }
-    if (byte === 0x7b) { // '{'
-      if (depth === 0) start = i
-      depth++
-    } else if (byte === 0x7d) { // '}'
-      depth--
-      if (depth === 0 && start >= 0) {
-        const length = i - start + 1
-        const contract = JSON.parse(buf.subarray(start, start + length).toString('utf8')) as {
-          release: string, method: string, path: string, callable: boolean
-        }
-        ;(byRelease[contract.release] ??= []).push([contract.method, contract.path, start, length, contract.callable])
-        count++
-        start = -1
-      }
-    } else if (byte === 0x5d && depth === 0) break // ']'
-  }
-  const total = (JSON.parse(buf.toString('utf8')) as { contracts: unknown[] }).contracts.length
-  assert.equal(count, total, 'dist/contracts-index.json must index every contract')
-  writeFileSync(new URL('dist/contracts-index.json', root), `${JSON.stringify({ generated: true, contractsSize: buf.length, byRelease })}\n`)
+  const { contracts } = JSON.parse(readFileSync(new URL('dist/contracts.json', root), 'utf8')) as { contracts: Contract[] }
+  writeContractStore(contracts, new URL('dist/contracts', root))
+  copyFileSync(new URL('src/profile-validator.js', root), new URL('dist/profile-validator.js', root))
+  copyFileSync(new URL('src/profile-validator.d.ts', root), new URL('dist/profile-validator.d.ts', root))
+  rmSync(new URL('dist/contracts-index.json', root), { force: true })
   process.exit(0)
 }
 
@@ -236,8 +210,22 @@ const outputs = {
       ...(variants[0]!.policy.secrets === 'private-result' ? { privateResult: true } : {}), catalogues: variants.map(operation => operation.release) }]
   })] },
 }
-for (const [path, value] of Object.entries(outputs)) {
-  const expected = `${JSON.stringify(value, null, 2)}\n`
+const profileSchema = JSON.parse(read('src/profile-schema.json'))
+const ajv = new Ajv({ strict: false, code: { source: true, esm: true } })
+const ucs2Fn = typeof ucs2lengthModule === 'function' ? ucs2lengthModule : (ucs2lengthModule as unknown as { default: (str: string) => number }).default
+const ucs2Source = ucs2Fn.toString().replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim()
+const standalone = (typeof standaloneCode === 'function' ? standaloneCode : standaloneCode.default) as (instance: Ajv, validate: ReturnType<Ajv['compile']>) => string
+const rawProfileValidator = standalone(ajv, ajv.compile(profileSchema))
+const profileValidator = `${rawProfileValidator.replaceAll('require("ajv/dist/runtime/ucs2length").default', `(${ucs2Source})`)}\n`
+assert.equal(profileValidator.includes('require('), false, 'Generated profile validator must not contain runtime require() calls')
+const profileValidatorDts = 'declare function validateProfile(data: unknown): boolean\nexport default validateProfile\n'
+
+const textOutputs: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(outputs).map(([path, value]) => [path, `${JSON.stringify(value, null, 2)}\n`])),
+  'src/profile-validator.js': profileValidator,
+  'src/profile-validator.d.ts': profileValidatorDts,
+}
+for (const [path, expected] of Object.entries(textOutputs)) {
   if (process.argv.includes('--check')) {
     if (read(path) !== expected) throw new Error(`${path} is stale; run pnpm generate`)
   } else writeFileSync(new URL(path, root), expected)

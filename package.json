@@ -34,7 +34,7 @@
   },
   "packageManager": "pnpm@10.22.0",
   "scripts": {
-    "build": "node scripts/generate.ts && tsc && node scripts/generate.ts --index",
+    "build": "node scripts/generate.ts && tsc && node scripts/generate.ts --dist",
     "generate": "node scripts/generate.ts",
     "lint": "node scripts/generate.ts --check && tsc --noEmit && tsc -p tsconfig.tooling.json",
     "test": "pnpm build && node -e \"require('node:fs').rmSync('.test-build', { recursive: true, force: true })\" && tsc -p tsconfig.test.json && node --import ./scripts/test-compile-cache.ts --test test/*.test.mts .test-build/test/*.test.js && node --import ./scripts/test-compile-cache.ts --test --test-concurrency=1 .test-build/test/*.wall-clock.js",
