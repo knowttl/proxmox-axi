@@ -41,7 +41,7 @@ export interface Contract {
 }
 type IndexEntry = [method: string, path: string, offset: number, length: number, callable: boolean]
 interface ContractIndex {
-  byRelease: Record<string, IndexEntry[]>
+  byRelease: Map<string, IndexEntry[]>
   byKey: Map<string, [number, number]>
 }
 
@@ -56,22 +56,25 @@ function normalizeVerb(method: string): string {
 
 function loadIndex(): ContractIndex {
   if (contractIndex) return contractIndex
+  const byRelease = new Map<string, IndexEntry[]>()
   const byKey = new Map<string, [number, number]>()
   try {
     const parsed = JSON.parse(readFileSync(contractsIndexUrl, 'utf8')) as { byRelease: Record<string, IndexEntry[]> }
     for (const [release, entries] of Object.entries(parsed.byRelease)) {
+      byRelease.set(release, entries)
       for (const [method, path, offset, length] of entries) byKey.set(`${release}\0${method}\0${path}`, [offset, length])
     }
-    contractIndex = { byRelease: parsed.byRelease, byKey }
+    contractIndex = { byRelease, byKey }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     const all = (JSON.parse(readFileSync(contractsUrl, 'utf8')) as { contracts: Contract[] }).contracts
-    const byRelease: Record<string, IndexEntry[]> = {}
     for (const contract of all) {
       const key = `${contract.release}\0${contract.method}\0${contract.path}`
       contractCache.set(key, contract)
       byKey.set(key, [0, 0])
-      ;(byRelease[contract.release] ??= []).push([contract.method, contract.path, 0, 0, contract.callable])
+      const list = byRelease.get(contract.release)
+      if (list) list.push([contract.method, contract.path, 0, 0, contract.callable])
+      else byRelease.set(contract.release, [[contract.method, contract.path, 0, 0, contract.callable]])
     }
     contractIndex = { byRelease, byKey }
   }
@@ -85,14 +88,15 @@ export function hasContract(method: string, path: string, release: string): bool
 }
 
 export function listContracts(release: string): { method: string, path: string, callable: boolean }[] {
-  return (loadIndex().byRelease[release] ?? []).map(([method, path, , , callable]) => ({ method, path, callable }))
+  return (loadIndex().byRelease.get(release) ?? []).map(([method, path, , , callable]) => ({ method, path, callable }))
 }
 
 export function findContract(method: string, path: string, release: string): Contract | undefined {
+  const index = loadIndex()
   const key = `${release}\0${normalizeVerb(method)}\0${path}`
   const cached = contractCache.get(key)
   if (cached) return cached
-  const location = loadIndex().byKey.get(key)
+  const location = index.byKey.get(key)
   if (!location) return undefined
   const [offset, length] = location
   const buffer = Buffer.allocUnsafe(length)

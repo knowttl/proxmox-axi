@@ -36,26 +36,31 @@ Cases that need real time to expire without traffic can run concurrently with ge
 ### Local check timing
 
 The local check is `pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`, run as `nice -n 5 timeout 20m sh -c "<command>"`.
-It must finish under 15 minutes at typical load.
+`pnpm test` must finish under 5 minutes (300 s) at typical load.
 
-Every run below used the same environment and setup:
+#### CLI startup indexing and `firewall-rules` release concurrency (same-host `pnpm test`, 24 logical CPUs, Node v24.21.0)
 
-- A Windows workstation running WSL2 (kernel 6.18.58.1-microsoft-standard-WSL2) with 24 logical CPUs, shared with other jobs.
-- Node 24.14.0 first on `PATH`.
-- A fresh detached `git worktree` of the measured commit, with `node_modules` confirmed absent before the run, so `pnpm install` ran from the offline store.
-- `/proc/loadavg` sampled every 10 seconds for the mean load.
+`pnpm build` emits `dist/contracts-index.json` (UTF-8 byte offsets into `dist/contracts.json`) so each CLI invocation reads only the single contract it needs instead of parsing 11 MB of JSON, `src/credentials.ts` validates profiles directly against the `src/profile-schema.json` rules without loading `ajv` at CLI startup (cutting single-spawn route CLI latency from 137.4 ms to 47.4 ms), and `test/firewall-rules.test.ts` runs its two independent releases (`legacy-8.2.7` and `published-current`) concurrently with isolated servers, state, configs and logs.
 
-| Run | Commit | Result | Wall clock | Concurrent phase | Serial phase | Mean load |
-|---|---|---|---|---|---|---|
-| Before, passing baseline | main 0936501 | passed | 628 s | 568 s | 49 s | 7.7 |
-| After, lane pool | 66813ca | passed | 390 s | 319 s | 48 s | 35.7 |
-| Before, heavy load | main 0936501 | failed, writes scenario hit its 300 s deadline, serial phase never ran | 1,194 s | 1,171 s | not run | 56.7 |
+| Run | Baseline / Head | Result | Wall clock | Build + test tsc | Concurrent phase | Serial wall-clock phase | 1-min load (start -> end) |
+|---|---|---|---|---|---|---|---|
+| Before | `main` `2ceaba0` | passed | 607.60 s | ~4.8 s | 545.74 s | 57.03 s | 3.08 -> 14.90 |
+| After | CLI startup + `firewall-rules` concurrency | passed | 159.47 s | ~4.8 s | 119.14 s | 35.51 s | 4.46 -> 14.50 |
 
-Scenario times in the passing runs, in order S2.1, S2 repeat, S6.2: 495 s, 505 s and 568 s before, and 190 s, 198 s and 263 s after.
-The after run took 62% of the baseline wall clock while the machine carried about five times the load.
+Slowest top-level tests (Before -> After):
+- `test/firewall-rules.test.ts` (`ordered firewall changes...`): 545.55 s -> 98.07 s
+- `test/acceptance-admission.test.mts` (S6.2): 498.14 s -> 118.95 s
+- `test/acceptance-routes-repeat.test.mts` (S2 repeat): 374.11 s -> 78.61 s
+- `test/acceptance-routes.test.mts` (S2.1): 354.68 s -> 73.77 s
+- `test/acceptance-native.test.mts` (S6.1): 295.66 s -> 91.74 s
+- `test/acceptance-streams.test.mts` (S5.2): 279.45 s -> 88.13 s
+- `test/acceptance-transfers.test.mts` (S5.1): 244.47 s -> 81.80 s
+- `test/acceptance-private-results.test.mts` (S4): 213.91 s -> 77.40 s
+- `test/acceptance-writes.test.mts` (S3.2): 195.36 s -> 69.15 s
+- `test/live-fixes.test.ts`: 181.66 s -> 67.61 s
+- `test/package-contract.wall-clock.ts`: 42.96 s -> 25.43 s
 
-The passing baseline and the after run were compared through their test result lines with durations removed, sorted.
-Both list 1,059 results across the two phases, and the sorted lists are identical:
+Comparing all 1,035 reported test/subtest result lines (durations stripped, sorted) between Before and After produces 0 diffs, with identical files, names, skips and counts:
 
 | Phase | Tests | Pass | Fail | Cancelled | Skipped |
 |---|---|---|---|---|---|
@@ -63,6 +68,17 @@ Both list 1,059 results across the two phases, and the sorted lists are identica
 | Serial wall-clock | 41 | 41 | 0 | 0 | 0 |
 
 The 24 skipped tests are the Artium fixture tests in both runs.
+A seeded failing assertion in `test/error-response.test.mts` (`status + 1`) caused `pnpm test` to exit `1` (`ERR_ASSERTION`) before being reverted.
+
+Earlier lane-pool comparison on the same 24-CPU host (Node 24.14.0, fresh detached worktrees):
+
+| Run | Commit | Result | Wall clock | Concurrent phase | Serial phase | Mean load |
+|---|---|---|---|---|---|---|
+| Before, passing baseline | main 0936501 | passed | 628 s | 568 s | 49 s | 7.7 |
+| After, lane pool | 66813ca | passed | 390 s | 319 s | 48 s | 35.7 |
+| Before, heavy load | main 0936501 | failed, writes scenario hit its 300 s deadline, serial phase never ran | 1,194 s | 1,171 s | not run | 56.7 |
+
+Scenario times in the earlier passing runs, in order S2.1, S2 repeat, S6.2: 495 s, 505 s and 568 s before, and 190 s, 198 s and 263 s after.
 
 To check that a route failure still propagates through the concurrent runner, change one expected wire path in `scripts/route-cases.ts` and run `node --test test/*.test.mts .test-build/test/*.test.js`.
 S2.1, the S2 repeat and S6.2 each fail with `exact wire route` and the run exits 1.

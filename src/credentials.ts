@@ -57,8 +57,8 @@ function validateProfile(value: unknown): value is Profile {
   if (typeof value.origin !== 'string' || !originPattern.test(value.origin)) return false
   if (value.auth === 'api-token' ? !Object.hasOwn(value, 'tokenId') : !Object.hasOwn(value, 'userId')) return false
   for (const key of forbiddenByAuth[value.auth]) if (Object.hasOwn(value, key)) return false
-  if (Object.hasOwn(value, 'tokenId') && (typeof value.tokenId !== 'string' || value.tokenId.length > 256 || !tokenIdPattern.test(value.tokenId) || !asciiVisiblePattern.test(value.tokenId))) return false
-  if (Object.hasOwn(value, 'userId') && (typeof value.userId !== 'string' || value.userId.length > 64 || !userIdPattern.test(value.userId))) return false
+  if (Object.hasOwn(value, 'tokenId') && (typeof value.tokenId !== 'string' || [...value.tokenId].length > 256 || !tokenIdPattern.test(value.tokenId) || !asciiVisiblePattern.test(value.tokenId))) return false
+  if (Object.hasOwn(value, 'userId') && (typeof value.userId !== 'string' || [...value.userId].length > 64 || !userIdPattern.test(value.userId))) return false
   for (const key of ['token', 'ticket', 'csrfPreventionToken', 'password', 'otp'] as const) {
     if (Object.hasOwn(value, key) && !isSecretRef(value[key])) return false
   }
