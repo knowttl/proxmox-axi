@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { lstat, open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { configurationPath, listProfiles, resolveCredentials, type Credentials } from './credentials.js'
-import { buildPath, contracts, parseParameter, selectContract } from './contract.js'
+import { buildPath, hasContract, listContracts, parseParameter, selectContract } from './contract.js'
 import { parameterProperties } from './property-format.js'
 import { Failure } from './errors.js'
 import { readOperation, doctor, validateFields } from './reads.js'
@@ -190,7 +190,7 @@ export async function main(args: string[]): Promise<void> {
     const release = options['--catalogue'] ?? (transferring || duplex ? 'published-current' : 'legacy-8.2.7')
     if (command === 'inventory') {
       if (Object.keys(options).some(key => !['--format', '--catalogue', '--full', '--limit', '--config'].includes(key))) throw usage('Invalid inventory option.')
-      const selected = contracts.filter(contract => contract.release === release)
+      const selected = listContracts(release)
       if (!selected.length) throw usage('Unknown catalogue.')
       output({ release, count: selected.length, operations: selected.slice(0, options['--full'] ? selected.length : limit).map(({ method, path, callable }) => ({ method, path, callable })),
         help: ['proxmox-axi inventory --full', 'proxmox-axi schema get /nodes'] })
@@ -280,7 +280,7 @@ export async function main(args: string[]): Promise<void> {
     }
     if (isLocal && (Object.keys(values).length || options['--body-file'] || options['--catalogue'])) throw usage('Invalid local command option.')
     if (contract && !contract.callable) {
-      if (!options['--catalogue'] && contract.method === 'GET' && !contracts.some(candidate => candidate.release === 'published-current' && candidate.path === contract.path && candidate.method === contract.method)) {
+      if (!options['--catalogue'] && contract.method === 'GET' && !hasContract(contract.method, contract.path, 'published-current')) {
         throw new Failure('CAPABILITY_UNSUPPORTED', 'Legacy route is absent from the current catalogue.', 'Use proxmox-axi inventory --catalogue published-current to inspect available routes.')
       }
       throw new Failure('CONTRACT_UNRESOLVED', 'Operation is not admitted by the reviewed policy.', 'Inspect the operation schema and policy before requesting admission.')

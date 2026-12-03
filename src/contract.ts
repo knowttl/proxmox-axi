@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs'
 import { createPrivateKey, X509Certificate } from 'node:crypto'
 import { Failure } from './errors.js'
 import constraints from './vendor-constraints.json' with { type: 'json' }
@@ -39,12 +39,79 @@ export interface Contract {
     stateBinding?: { kind: 'firewall-rules', path: string } }
   invocation: unknown
 }
-export const contracts: Contract[] = JSON.parse(readFileSync(new URL('./contracts.json', import.meta.url), 'utf8')).contracts
+type IndexEntry = [method: string, path: string, offset: number, length: number, callable: boolean]
+interface ContractIndex {
+  byRelease: Record<string, IndexEntry[]>
+  byKey: Map<string, [number, number]>
+}
+
+const contractsUrl = new URL('./contracts.json', import.meta.url)
+const contractsIndexUrl = new URL('./contracts-index.json', import.meta.url)
+const contractCache = new Map<string, Contract>()
+let contractIndex: ContractIndex | undefined
+
+function normalizeVerb(method: string): string {
+  return ({ create: 'POST', set: 'PUT' } as Record<string, string>)[method.toLowerCase()] ?? method.toUpperCase()
+}
+
+function loadIndex(): ContractIndex {
+  if (contractIndex) return contractIndex
+  const byKey = new Map<string, [number, number]>()
+  try {
+    const parsed = JSON.parse(readFileSync(contractsIndexUrl, 'utf8')) as { byRelease: Record<string, IndexEntry[]> }
+    for (const [release, entries] of Object.entries(parsed.byRelease)) {
+      for (const [method, path, offset, length] of entries) byKey.set(`${release}\0${method}\0${path}`, [offset, length])
+    }
+    contractIndex = { byRelease: parsed.byRelease, byKey }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    const all = (JSON.parse(readFileSync(contractsUrl, 'utf8')) as { contracts: Contract[] }).contracts
+    const byRelease: Record<string, IndexEntry[]> = {}
+    for (const contract of all) {
+      const key = `${contract.release}\0${contract.method}\0${contract.path}`
+      contractCache.set(key, contract)
+      byKey.set(key, [0, 0])
+      ;(byRelease[contract.release] ??= []).push([contract.method, contract.path, 0, 0, contract.callable])
+    }
+    contractIndex = { byRelease, byKey }
+  }
+  return contractIndex
+}
+
 const invalid = () => new Failure('INVALID_INPUT', 'Input does not match the selected vendor contract.', 'Use schema <method> <template> --catalogue <release> to inspect parameters.', 2)
 
+export function hasContract(method: string, path: string, release: string): boolean {
+  return loadIndex().byKey.has(`${release}\0${normalizeVerb(method)}\0${path}`)
+}
+
+export function listContracts(release: string): { method: string, path: string, callable: boolean }[] {
+  return (loadIndex().byRelease[release] ?? []).map(([method, path, , , callable]) => ({ method, path, callable }))
+}
+
+export function findContract(method: string, path: string, release: string): Contract | undefined {
+  const key = `${release}\0${normalizeVerb(method)}\0${path}`
+  const cached = contractCache.get(key)
+  if (cached) return cached
+  const location = loadIndex().byKey.get(key)
+  if (!location) return undefined
+  const [offset, length] = location
+  const buffer = Buffer.allocUnsafe(length)
+  const fd = openSync(contractsUrl, 'r')
+  try {
+    let total = 0
+    while (total < length) {
+      const bytes = readSync(fd, buffer, total, length - total, offset + total)
+      if (!bytes) break
+      total += bytes
+    }
+  } finally { closeSync(fd) }
+  const contract = JSON.parse(buffer.toString('utf8')) as Contract
+  contractCache.set(key, contract)
+  return contract
+}
+
 export function selectContract(method: string, path: string, release: string): Contract {
-  const verb = ({ create: 'POST', set: 'PUT' } as Record<string, string>)[method.toLowerCase()] ?? method.toUpperCase()
-  const contract = contracts.find(operation => operation.method === verb && operation.path === path && operation.release === release)
+  const contract = findContract(method, path, release)
   if (!contract) throw invalid()
   return contract
 }

@@ -1,10 +1,51 @@
 import type { Contract, VendorSchema } from '../src/contract.ts'
 import type { OperationPolicy } from './route-cases.ts'
+import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { captures, replay, routeKey, compareCatalogues } from './catalogue.ts'
 import { reviewWrite } from './write-policy.ts'
 import { namedFormatPattern, parameterProperties, propertyFormatPattern } from '../src/property-format.ts'
+
+if (process.argv.includes('--index')) {
+  const root = new URL('../', import.meta.url)
+  const buf = readFileSync(new URL('dist/contracts.json', root))
+  const key = buf.indexOf('"contracts"')
+  assert.ok(key >= 0, 'dist/contracts.json missing "contracts" key')
+  const openBracket = buf.indexOf(0x5b, key) // '['
+  assert.ok(openBracket >= 0, 'dist/contracts.json missing contracts array')
+  const byRelease: Record<string, [string, string, number, number, boolean][]> = {}
+  let inString = false, escape = false, depth = 0, start = -1, count = 0
+  for (let i = openBracket + 1; i < buf.length; i++) {
+    const byte = buf[i]!
+    if (inString) {
+      if (escape) escape = false
+      else if (byte === 0x5c) escape = true // '\'
+      else if (byte === 0x22) inString = false // '"'
+      continue
+    }
+    if (byte === 0x22) { inString = true; continue }
+    if (byte === 0x7b) { // '{'
+      if (depth === 0) start = i
+      depth++
+    } else if (byte === 0x7d) { // '}'
+      depth--
+      if (depth === 0 && start >= 0) {
+        const length = i - start + 1
+        const contract = JSON.parse(buf.subarray(start, start + length).toString('utf8')) as {
+          release: string, method: string, path: string, callable: boolean
+        }
+        ;(byRelease[contract.release] ??= []).push([contract.method, contract.path, start, length, contract.callable])
+        count++
+        start = -1
+      }
+    } else if (byte === 0x5d && depth === 0) break // ']'
+  }
+  const total = (JSON.parse(buf.toString('utf8')) as { contracts: unknown[] }).contracts.length
+  assert.equal(count, total, 'dist/contracts-index.json must index every contract')
+  writeFileSync(new URL('dist/contracts-index.json', root), `${JSON.stringify({ generated: true, byRelease })}\n`)
+  process.exit(0)
+}
 
 interface InvocationSchema {
   [key: string]: unknown
