@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -17,7 +17,8 @@ export interface ContractRecord {
 }
 
 const releasePattern = /^[a-z0-9][a-z0-9.-]*$/
-const generationPattern = /^gen-[0-9a-f]{16}$/
+const generationPattern = /^gen-[0-9a-f]{16}-[0-9a-f]{8}$/
+const sleepBuffer = new Int32Array(new SharedArrayBuffer(4))
 
 export function normalizeVerb(method: string): string {
   return ({ create: 'POST', set: 'PUT' } as Record<string, string>)[method.toLowerCase()] ?? method.toUpperCase()
@@ -31,12 +32,72 @@ function toPath(target: string | URL): string {
   return target instanceof URL ? fileURLToPath(target) : target
 }
 
+function readPointer(root: string): string {
+  const parsed = JSON.parse(readFileSync(join(root, 'current.json'), 'utf8')) as { generation?: unknown }
+  if (typeof parsed.generation !== 'string' || !generationPattern.test(parsed.generation)) {
+    throw new Error('Contract store pointer is invalid')
+  }
+  return parsed.generation
+}
+
+function isLockStale(lockPath: string): boolean {
+  try {
+    const raw = readFileSync(lockPath, 'utf8')
+    const parsed = JSON.parse(raw) as { pid?: unknown, startedAt?: unknown }
+    if (typeof parsed.pid === 'number' && parsed.pid > 0) {
+      try {
+        process.kill(parsed.pid, 0)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true
+      }
+    }
+    if (typeof parsed.startedAt === 'number' && Date.now() - parsed.startedAt > 30000) return true
+    return false
+  } catch {
+    try {
+      return Date.now() - statSync(lockPath).mtimeMs > 30000
+    } catch {
+      return false
+    }
+  }
+}
+
+function withPublishLock<R>(destination: string, fn: () => R): R {
+  const lockPath = join(destination, '.publish.lock')
+  const deadline = Date.now() + 30000
+  while (true) {
+    try {
+      const fd = openSync(lockPath, 'wx')
+      try {
+        writeFileSync(fd, `${JSON.stringify({ pid: process.pid, startedAt: Date.now() })}\n`)
+      } finally {
+        closeSync(fd)
+      }
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (isLockStale(lockPath)) {
+        rmSync(lockPath, { force: true })
+        continue
+      }
+      if (Date.now() >= deadline) throw new Error('Timed out waiting for contract store publish lock')
+      Atomics.wait(sleepBuffer, 0, 0, 5)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    rmSync(lockPath, { force: true })
+  }
+}
+
 export function writeContractStore<T extends ContractRecord>(
   contracts: readonly T[],
   targetDir: string | URL,
   options?: {
     onFileWritten?: (written: number, total: number) => void
     beforePublish?: () => void
+    afterPublish?: () => void
   },
 ): void {
   const destination = toPath(targetDir)
@@ -68,7 +129,7 @@ export function writeContractStore<T extends ContractRecord>(
     }
     prepared.push({ release, routes, files })
   }
-  const generation = `gen-${hash.digest('hex').slice(0, 16)}`
+  const generation = `gen-${hash.digest('hex').slice(0, 16)}-${randomBytes(4).toString('hex')}`
   const genDir = join(destination, generation)
   const tempGenDir = mkdtempSync(join(destination, '.gen-tmp-'))
   chmodSync(tempGenDir, 0o755)
@@ -93,18 +154,16 @@ export function writeContractStore<T extends ContractRecord>(
     written++
     options?.onFileWritten?.(written, total)
 
-    if (!existsSync(genDir)) {
-      renameSync(tempGenDir, genDir)
-      createdGenDir = true
-    } else {
-      rmSync(tempGenDir, { recursive: true, force: true })
-    }
-
     tempPointer = join(destination, `.current-tmp-${process.pid}-${randomBytes(6).toString('hex')}`)
     writeFileSync(tempPointer, `${JSON.stringify({ generation })}\n`)
-    options?.beforePublish?.()
-    renameSync(tempPointer, join(destination, 'current.json'))
-    tempPointer = undefined
+
+    withPublishLock(destination, () => {
+      renameSync(tempGenDir, genDir)
+      createdGenDir = true
+      options?.beforePublish?.()
+      renameSync(tempPointer!, join(destination, 'current.json'))
+      tempPointer = undefined
+    })
   } catch (error) {
     rmSync(tempGenDir, { recursive: true, force: true })
     if (tempPointer) rmSync(tempPointer, { force: true })
@@ -112,10 +171,15 @@ export function writeContractStore<T extends ContractRecord>(
     throw error
   }
 
-  for (const entry of readdirSync(destination)) {
-    if (entry === 'current.json' || entry === generation) continue
-    rmSync(join(destination, entry), { recursive: true, force: true })
-  }
+  options?.afterPublish?.()
+
+  withPublishLock(destination, () => {
+    const live = readPointer(destination)
+    for (const entry of readdirSync(destination)) {
+      if (entry === 'current.json' || entry === live || entry.startsWith('.')) continue
+      rmSync(join(destination, entry), { recursive: true, force: true })
+    }
+  })
 }
 
 export function createContractStore<T extends ContractRecord>(baseDir: string | URL) {
@@ -125,16 +189,8 @@ export function createContractStore<T extends ContractRecord>(baseDir: string | 
   let releaseRoutesCache = new Map<string, { list: RouteSummary[], keys: Set<string> } | null>()
   let releasesCache: Set<string> | undefined
 
-  function readCurrentGeneration(): string {
-    const parsed = JSON.parse(readFileSync(join(root, 'current.json'), 'utf8')) as { generation?: unknown }
-    if (typeof parsed.generation !== 'string' || !generationPattern.test(parsed.generation)) {
-      throw new Error('Contract store pointer is invalid')
-    }
-    return parsed.generation
-  }
-
   function syncGeneration(): string {
-    const generation = readCurrentGeneration()
+    const generation = readPointer(root)
     if (generation !== activeGeneration) {
       activeGeneration = generation
       contractCache = new Map()
@@ -176,6 +232,15 @@ export function createContractStore<T extends ContractRecord>(baseDir: string | 
     }
   }
 
+  function readContractInGeneration(generation: string, verb: string, path: string, release: string): T {
+    const key = `${release}\0${verb}\0${path}`
+    const cached = contractCache.get(key)
+    if (cached) return cached
+    const contract = JSON.parse(readFileSync(join(root, generation, release, routeFileName(verb, path)), 'utf8')) as T
+    contractCache.set(key, contract)
+    return contract
+  }
+
   function hasContract(method: string, path: string, release: string, retried = false): boolean {
     const generation = syncGeneration()
     try {
@@ -183,7 +248,7 @@ export function createContractStore<T extends ContractRecord>(baseDir: string | 
       if (!routes) return false
       return routes.keys.has(`${normalizeVerb(method)}\0${path}`)
     } catch (error) {
-      if (!retried && (error as NodeJS.ErrnoException).code === 'ENOENT' && readCurrentGeneration() !== generation) {
+      if (!retried && (error as NodeJS.ErrnoException).code === 'ENOENT' && readPointer(root) !== generation) {
         return hasContract(method, path, release, true)
       }
       throw error
@@ -195,7 +260,7 @@ export function createContractStore<T extends ContractRecord>(baseDir: string | 
     try {
       return loadReleaseRoutes(generation, release)?.list ?? []
     } catch (error) {
-      if (!retried && (error as NodeJS.ErrnoException).code === 'ENOENT' && readCurrentGeneration() !== generation) {
+      if (!retried && (error as NodeJS.ErrnoException).code === 'ENOENT' && readPointer(root) !== generation) {
         return listContracts(release, true)
       }
       throw error
@@ -205,14 +270,9 @@ export function createContractStore<T extends ContractRecord>(baseDir: string | 
   function findContract(method: string, path: string, release: string, retried = false): T | undefined {
     const generation = syncGeneration()
     const verb = normalizeVerb(method)
-    const key = `${release}\0${verb}\0${path}`
-    const cached = contractCache.get(key)
-    if (cached) return cached
     if (!releasePattern.test(release)) return undefined
     try {
-      const contract = JSON.parse(readFileSync(join(root, generation, release, routeFileName(verb, path)), 'utf8')) as T
-      contractCache.set(key, contract)
-      return contract
+      return readContractInGeneration(generation, verb, path, release)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
@@ -220,16 +280,44 @@ export function createContractStore<T extends ContractRecord>(baseDir: string | 
       const routes = loadReleaseRoutes(generation, release)
       if (!routes || !routes.keys.has(`${verb}\0${path}`)) return undefined
     } catch (error) {
-      if (!retried && (error as NodeJS.ErrnoException).code === 'ENOENT' && readCurrentGeneration() !== generation) {
+      if (!retried && (error as NodeJS.ErrnoException).code === 'ENOENT' && readPointer(root) !== generation) {
         return findContract(method, path, release, true)
       }
       throw error
     }
-    if (!retried && readCurrentGeneration() !== generation) {
+    if (!retried && readPointer(root) !== generation) {
       return findContract(method, path, release, true)
     }
     throw new Error(`Contract store is incomplete: missing route file for ${release} ${verb} ${path}`)
   }
 
-  return { hasContract, listContracts, findContract }
+  function resolveRoute<R>(
+    release: string,
+    match: (candidate: RouteSummary) => R | undefined,
+    options?: { beforeRead?: (candidate: RouteSummary) => void },
+  ): { contract: T, match: R } | undefined {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const generation = syncGeneration()
+      try {
+        const routes = loadReleaseRoutes(generation, release)
+        if (!routes) return undefined
+        for (const candidate of routes.list) {
+          const matched = match(candidate)
+          if (matched === undefined) continue
+          options?.beforeRead?.(candidate)
+          const contract = readContractInGeneration(generation, normalizeVerb(candidate.method), candidate.path, release)
+          return { contract, match: matched }
+        }
+        return undefined
+      } catch (error) {
+        if (attempt === 0 && (error as NodeJS.ErrnoException).code === 'ENOENT' && readPointer(root) !== generation) {
+          continue
+        }
+        throw error
+      }
+    }
+    return undefined
+  }
+
+  return { hasContract, listContracts, findContract, resolveRoute }
 }

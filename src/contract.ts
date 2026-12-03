@@ -2,7 +2,7 @@ import { createPrivateKey, X509Certificate } from 'node:crypto'
 import { Failure } from './errors.js'
 import constraints from './vendor-constraints.json' with { type: 'json' }
 import { namedFormatPattern, parameterProperties, propertyFormatPattern } from './property-format.js'
-import { createContractStore } from './contract-store.js'
+import { createContractStore, type RouteSummary } from './contract-store.js'
 
 export interface VendorSchema {
   type?: string
@@ -53,6 +53,10 @@ export function listContracts(release: string): { method: string, path: string, 
 
 export function findContract(method: string, path: string, release: string): Contract | undefined {
   return store.findContract(method, path, release)
+}
+
+export function resolveContractRoute<R>(release: string, match: (candidate: RouteSummary) => R | undefined): { contract: Contract, match: R } | undefined {
+  return store.resolveRoute(release, match)
 }
 
 export function selectContract(method: string, path: string, release: string): Contract {

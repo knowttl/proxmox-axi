@@ -48,7 +48,7 @@ test('packed package installs offline and exposes the CLI and admission contract
       'inventory.json', 'catalogue-diff.json', 'help.json'])
     for (const path of files) {
       assert.ok(allowedRoot.has(path) || path === 'bin/proxmox-axi.mjs' || path === 'docs/s4-contract.md' ||
-        path === 'docs/s5-contract.md' || path === 'skills/proxmox-axi/SKILL.md' || /^skills\/proxmox-axi\/references\/[a-z-]+\.md$/.test(path) || /^dist\/[a-z][a-z-]*(?:\.js|\.d\.ts|\.json)$/.test(path) || /^dist\/contracts\/(?:current\.json|gen-[0-9a-f]{16}\/(?:releases\.json|[a-z0-9.-]+\/(?:routes|[0-9a-f]{32})\.json))$/.test(path), `unexpected published file: ${path}`)
+        path === 'docs/s5-contract.md' || path === 'skills/proxmox-axi/SKILL.md' || /^skills\/proxmox-axi\/references\/[a-z-]+\.md$/.test(path) || /^dist\/[a-z][a-z-]*(?:\.js|\.d\.ts|\.json)$/.test(path) || /^dist\/contracts\/(?:current\.json|gen-[0-9a-f]{16}-[0-9a-f]{8}\/(?:releases\.json|[a-z0-9.-]+\/(?:routes|[0-9a-f]{32})\.json))$/.test(path), `unexpected published file: ${path}`)
       assert.doesNotMatch(path, /(?:^|\/)(?:test|tests|node_modules|src)(?:\/|$)|\.map$|\.test\./)
     }
     await writeFile(join(scratch, 'package.json'), JSON.stringify({ private: true, type: 'module',

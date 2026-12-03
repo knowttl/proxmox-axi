@@ -117,6 +117,69 @@ test('interrupted contract store rebuild preserves the previous complete generat
     unlinkSync(join(storeDir, gen2Pointer.generation, 'published-current', routeFileName('GET', '/version')))
     const brokenReader = createContractStore<TestContract>(storeDir)
     assert.throws(() => brokenReader.findContract('GET', '/version', 'published-current'), /Contract store is incomplete/)
+
+    writeContractStore(gen2, storeDir)
+    const repairedPointer = JSON.parse(readFileSync(join(storeDir, 'current.json'), 'utf8')) as { generation: string }
+    assert.notEqual(repairedPointer.generation, gen2Pointer.generation)
+    assert.deepEqual(readdirSync(storeDir).sort(), ['current.json', repairedPointer.generation])
+    assert.deepEqual(brokenReader.findContract('GET', '/version', 'published-current'), gen2.find(c => c.release === 'published-current' && c.path === '/version'))
+    assert.deepEqual(createContractStore<TestContract>(storeDir).findContract('GET', '/version', 'published-current'), gen2.find(c => c.release === 'published-current' && c.path === '/version'))
+
+    const genB = makeContracts('generation-b', [
+      ['legacy-8.2.7', 'GET', '/version', true],
+      ['published-current', 'GET', '/version', true],
+      ['published-current', 'GET', '/overlap-winner', true],
+    ])
+    let genBPointer: { generation: string } | undefined
+    writeContractStore(gen1, storeDir, {
+      afterPublish() {
+        writeContractStore(genB, storeDir)
+        genBPointer = JSON.parse(readFileSync(join(storeDir, 'current.json'), 'utf8')) as { generation: string }
+      },
+    })
+    assert.ok(genBPointer)
+    assert.deepEqual(JSON.parse(readFileSync(join(storeDir, 'current.json'), 'utf8')), genBPointer)
+    assert.deepEqual(readdirSync(storeDir).sort(), ['current.json', genBPointer.generation])
+    const overlapReader = createContractStore<TestContract>(storeDir)
+    for (const expected of genB) {
+      assert.deepEqual(overlapReader.findContract(expected.method, expected.path, expected.release), expected)
+    }
+
+    writeContractStore(gen1, storeDir)
+    const swapReader = createContractStore<TestContract>(storeDir)
+    let swappedRemoved = false
+    const removedResult = swapReader.resolveRoute(
+      'legacy-8.2.7',
+      candidate => (candidate.method === 'GET' && candidate.path === '/legacy-only' ? candidate.path : undefined),
+      {
+        beforeRead() {
+          if (!swappedRemoved) {
+            swappedRemoved = true
+            writeContractStore(gen2, storeDir)
+          }
+        },
+      },
+    )
+    assert.equal(swappedRemoved, true)
+    assert.equal(removedResult, undefined)
+
+    writeContractStore(gen1, storeDir)
+    let swappedSurviving = false
+    const survivingResult = swapReader.resolveRoute(
+      'published-current',
+      candidate => (candidate.method === 'GET' && candidate.path === '/version' ? candidate.path : undefined),
+      {
+        beforeRead() {
+          if (!swappedSurviving) {
+            swappedSurviving = true
+            writeContractStore(gen2, storeDir)
+          }
+        },
+      },
+    )
+    assert.equal(swappedSurviving, true)
+    assert.equal(survivingResult?.match, '/version')
+    assert.equal(survivingResult?.contract.description, 'generation-2')
   } finally {
     rmSync(parent, { recursive: true, force: true })
   }
