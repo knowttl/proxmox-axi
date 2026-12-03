@@ -1,4 +1,4 @@
-import { closeSync, openSync, readFileSync, readSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { createPrivateKey, X509Certificate } from 'node:crypto'
 import { Failure } from './errors.js'
 import constraints from './vendor-constraints.json' with { type: 'json' }
@@ -54,29 +54,43 @@ function normalizeVerb(method: string): string {
   return ({ create: 'POST', set: 'PUT' } as Record<string, string>)[method.toLowerCase()] ?? method.toUpperCase()
 }
 
+function loadFullContracts(): ContractIndex {
+  const byRelease = new Map<string, IndexEntry[]>()
+  const byKey = new Map<string, [number, number]>()
+  contractCache.clear()
+  const all = (JSON.parse(readFileSync(contractsUrl, 'utf8')) as { contracts: Contract[] }).contracts
+  for (const contract of all) {
+    const key = `${contract.release}\0${contract.method}\0${contract.path}`
+    contractCache.set(key, contract)
+    byKey.set(key, [0, 0])
+    const list = byRelease.get(contract.release)
+    if (list) list.push([contract.method, contract.path, 0, 0, contract.callable])
+    else byRelease.set(contract.release, [[contract.method, contract.path, 0, 0, contract.callable]])
+  }
+  contractIndex = { byRelease, byKey }
+  return contractIndex
+}
+
 function loadIndex(): ContractIndex {
   if (contractIndex) return contractIndex
   const byRelease = new Map<string, IndexEntry[]>()
   const byKey = new Map<string, [number, number]>()
   try {
-    const parsed = JSON.parse(readFileSync(contractsIndexUrl, 'utf8')) as { byRelease: Record<string, IndexEntry[]> }
+    const parsed = JSON.parse(readFileSync(contractsIndexUrl, 'utf8')) as {
+      contractsSize?: number, byRelease?: Record<string, IndexEntry[]>
+    }
+    if (typeof parsed.contractsSize !== 'number' || !parsed.byRelease || statSync(contractsUrl).size !== parsed.contractsSize) {
+      return loadFullContracts()
+    }
     for (const [release, entries] of Object.entries(parsed.byRelease)) {
       byRelease.set(release, entries)
       for (const [method, path, offset, length] of entries) byKey.set(`${release}\0${method}\0${path}`, [offset, length])
     }
     contractIndex = { byRelease, byKey }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    const all = (JSON.parse(readFileSync(contractsUrl, 'utf8')) as { contracts: Contract[] }).contracts
-    for (const contract of all) {
-      const key = `${contract.release}\0${contract.method}\0${contract.path}`
-      contractCache.set(key, contract)
-      byKey.set(key, [0, 0])
-      const list = byRelease.get(contract.release)
-      if (list) list.push([contract.method, contract.path, 0, 0, contract.callable])
-      else byRelease.set(contract.release, [[contract.method, contract.path, 0, 0, contract.callable]])
-    }
-    contractIndex = { byRelease, byKey }
+    const code = (error as NodeJS.ErrnoException).code
+    if (code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
+    return loadFullContracts()
   }
   return contractIndex
 }
@@ -93,25 +107,34 @@ export function listContracts(release: string): { method: string, path: string, 
 
 export function findContract(method: string, path: string, release: string): Contract | undefined {
   const index = loadIndex()
-  const key = `${release}\0${normalizeVerb(method)}\0${path}`
+  const verb = normalizeVerb(method)
+  const key = `${release}\0${verb}\0${path}`
   const cached = contractCache.get(key)
   if (cached) return cached
   const location = index.byKey.get(key)
   if (!location) return undefined
   const [offset, length] = location
   const buffer = Buffer.allocUnsafe(length)
+  let total = 0
   const fd = openSync(contractsUrl, 'r')
   try {
-    let total = 0
     while (total < length) {
       const bytes = readSync(fd, buffer, total, length - total, offset + total)
       if (!bytes) break
       total += bytes
     }
   } finally { closeSync(fd) }
-  const contract = JSON.parse(buffer.toString('utf8')) as Contract
-  contractCache.set(key, contract)
-  return contract
+  if (total === length) {
+    try {
+      const contract = JSON.parse(buffer.toString('utf8')) as Contract
+      if (contract && typeof contract === 'object' && contract.release === release && contract.method === verb && contract.path === path) {
+        contractCache.set(key, contract)
+        return contract
+      }
+    } catch { }
+  }
+  loadFullContracts()
+  return contractCache.get(key)
 }
 
 export function selectContract(method: string, path: string, release: string): Contract {

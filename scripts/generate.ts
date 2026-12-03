@@ -43,7 +43,7 @@ if (process.argv.includes('--index')) {
   }
   const total = (JSON.parse(buf.toString('utf8')) as { contracts: unknown[] }).contracts.length
   assert.equal(count, total, 'dist/contracts-index.json must index every contract')
-  writeFileSync(new URL('dist/contracts-index.json', root), `${JSON.stringify({ generated: true, byRelease })}\n`)
+  writeFileSync(new URL('dist/contracts-index.json', root), `${JSON.stringify({ generated: true, contractsSize: buf.length, byRelease })}\n`)
   process.exit(0)
 }
 
