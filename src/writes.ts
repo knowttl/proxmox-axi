@@ -1,5 +1,5 @@
 import { lstat } from 'node:fs/promises'
-import { buildPath, contracts, selectContract, validateOperationResponse, type Contract } from './contract.js'
+import { buildPath, findContract, listContracts, selectContract, validateOperationResponse, type Contract } from './contract.js'
 import type { Credentials } from './credentials.js'
 import { executeRequest, readVersion } from './transport.js'
 import { readPrivateFile } from './private-file.js'
@@ -81,13 +81,15 @@ async function invocation(credentials: Credentials, contract: Contract, input: R
       const literal = `/nodes/${values.node}/${command.path}`
       let found: Contract | undefined
       let pathValues: Record<string, unknown> = {}
-      for (const candidate of contracts.filter(item => item.release === contract.release && item.method === command.method)) {
+      for (const candidate of listContracts(contract.release)) {
+        if (candidate.method !== command.method) continue
         const names: string[] = []
         const pattern = candidate.path.split('/').map(part => part.startsWith('{') ? (names.push(part.slice(1, -1)), '([^/]+)') : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/')
         const match = new RegExp(`^${pattern}$`).exec(literal)
         if (!match) continue
-        found = candidate
-        pathValues = Object.fromEntries(names.map((name, index) => [name, candidate.parameters.properties?.[name]?.type === 'integer' ? Number(match[index + 1]) : match[index + 1]]))
+        found = findContract(candidate.method, candidate.path, contract.release)
+        if (!found) continue
+        pathValues = Object.fromEntries(names.map((name, index) => [name, found!.parameters.properties?.[name]?.type === 'integer' ? Number(match[index + 1]) : match[index + 1]]))
         break
       }
       if (!found || Object.keys(command.args ?? {}).some(key => Object.hasOwn(pathValues, key))) throw new Failure('INVALID_INPUT', 'Unknown child route or duplicate path parameter.', 'Inspect the child schema.', 2)

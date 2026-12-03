@@ -16,7 +16,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 // Published modules and data from the admission inventory's pinned sources.
 // redact.js belonged to an older release; redaction now lives in private-results.js.
 const modules = ['cli', 'contract', 'credentials', 'errors', 'journal', 'tasks', 'writes', 'property-format',
-  'presentation', 'private-file', 'reads', 'transport', 'windows-acl']
+  'presentation', 'private-file', 'profile-validator', 'reads', 'transport', 'windows-acl']
 const data = ['artium-invocations.json', 'write-policy.json', 'axi-credential.schema.json',
   'dist/contracts.json', 'dist/operation-policy.json', 'dist/operations.json',
   'dist/profile-schema.json', 'dist/vendor-constraints.json']
@@ -48,7 +48,7 @@ test('packed package installs offline and exposes the CLI and admission contract
       'inventory.json', 'catalogue-diff.json', 'help.json'])
     for (const path of files) {
       assert.ok(allowedRoot.has(path) || path === 'bin/proxmox-axi.mjs' || path === 'docs/s4-contract.md' ||
-        path === 'docs/s5-contract.md' || path === 'skills/proxmox-axi/SKILL.md' || /^skills\/proxmox-axi\/references\/[a-z-]+\.md$/.test(path) || /^dist\/[a-z][a-z-]*(?:\.js|\.d\.ts|\.json)$/.test(path), `unexpected published file: ${path}`)
+        path === 'docs/s5-contract.md' || path === 'skills/proxmox-axi/SKILL.md' || /^skills\/proxmox-axi\/references\/[a-z-]+\.md$/.test(path) || /^dist\/[a-z][a-z-]*(?:\.js|\.d\.ts|\.json)$/.test(path) || /^dist\/contracts\/[a-z0-9.-]+\/(?:routes|[0-9a-f]{32})\.json$/.test(path), `unexpected published file: ${path}`)
       assert.doesNotMatch(path, /(?:^|\/)(?:test|tests|node_modules|src)(?:\/|$)|\.map$|\.test\./)
     }
     await writeFile(join(scratch, 'package.json'), JSON.stringify({ private: true, type: 'module',

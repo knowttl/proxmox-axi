@@ -1,5 +1,5 @@
 import type { Credentials } from './credentials.js'
-import { buildPath, contracts, selectContract, validateResponse, type Contract } from './contract.js'
+import { buildPath, findContract, selectContract, validateResponse, type Contract } from './contract.js'
 import { executeRead, executeRequest, readVersion } from './transport.js'
 import { Failure } from './errors.js'
 import { resultBinding } from './private-results.js'
@@ -45,7 +45,7 @@ export async function readOperation(credentials: Credentials, initial: Contract,
     const version = typeof values.node === 'string' ? await readVersion(credentials,
       buildPath(selectContract('GET', '/nodes/{node}/version', 'published-current'), { node: values.node })) : entry
     compatibility = capability(version.version!)
-    const found = contracts.find(contract => contract.release === compatibility!.catalogue && contract.method === initial.method && contract.path === initial.path)
+    const found = findContract(initial.method, initial.path, compatibility!.catalogue)
     if (!found) throw new Failure('CAPABILITY_UNSUPPORTED', 'Route is absent from the target catalogue.', 'Use proxmox-axi inventory --catalogue ' + compatibility.catalogue)
     selected = found
   }

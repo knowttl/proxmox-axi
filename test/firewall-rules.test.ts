@@ -25,122 +25,124 @@ const canary = 'CANARY-private-rule-comment', batch = '/nodes/{node}/execute', g
 const initial = (): Rule[] => [{ type: 'in', action: 'DROP', proto: 'tcp', dport: '1001', enable: 1, comment: canary },
   { type: 'out', action: 'ACCEPT', proto: 'udp', dport: '1002', enable: 1 }]
 
-test('ordered firewall changes stage disabled creation and guard later mutations', async t => {
+test('ordered firewall changes stage disabled creation and guard later mutations', { concurrency: 2 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), 'proxmox-firewall-rules-'))
   t.after(() => rm(scratch, { recursive: true, force: true }))
-  const caFile = join(scratch, 'server.crt'), config = join(scratch, 'config.json'), log = join(scratch, 'writes.log')
-  await writeFile(caFile, await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url)), { mode: 0o600 })
-  let version = '8.2.7', mode = 'success', applied = false
-  const state = new Map<string, Rule[]>(), requests: string[] = [], writes: { method: string, path: string, fields: Record<string, string> }[] = []
-  const groupComments = new Map<string, string>()
+  const caFile = join(scratch, 'server.crt')
+  const keyPem = await readFile(new URL('../../test/fixtures/localhost-key.pem', import.meta.url))
+  const certPem = await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url))
+  await writeFile(caFile, certPem, { mode: 0o600 })
   const wire = (path: string, group = 'web') => `/api2/json${path.replace('{node}', 'node-a').replace('{vmid}', '100').replace('{group}', group)}`
   const digest = (rules: Rule[]) => createHash('sha1').update(JSON.stringify(rules.map(({ errors, ...settings }) => settings))).digest('hex')
-  const server = createServer({ key: await readFile(new URL('../../test/fixtures/localhost-key.pem', import.meta.url)), cert: await readFile(caFile) }, async (request, response) => {
-    const url = new URL(request.url!, 'https://fake.invalid'), path = url.pathname
-    requests.push(`${request.method} ${path}`)
-    if (path.endsWith('/version')) { response.end(JSON.stringify({ data: { version, release: 'synthetic', repoid: 'synthetic' } })); return }
-    const chunks: Buffer[] = []
-    if (request.method !== 'GET') for await (const chunk of request) chunks.push(Buffer.from(chunk))
-    const fields = Object.fromEntries(request.method === 'DELETE' ? url.searchParams : new URLSearchParams(Buffer.concat(chunks).toString()))
-    if (request.method !== 'GET') writes.push({ method: request.method!, path, fields })
-    if (path === wire(groups)) {
+  const runRelease = async (release: { name: string, version: string, source: string }) => {
+    const version = release.version
+    const config = join(scratch, `config-${release.name}.json`), log = join(scratch, `writes-${release.name}.log`), body = join(scratch, `request-${release.name}.json`)
+    let mode = 'success', applied = false
+    const state = new Map<string, Rule[]>(), requests: string[] = [], writes: { method: string, path: string, fields: Record<string, string> }[] = []
+    const groupComments = new Map<string, string>()
+    const server = createServer({ key: keyPem, cert: certPem }, async (request, response) => {
+      const url = new URL(request.url!, 'https://fake.invalid'), path = url.pathname
+      requests.push(`${request.method} ${path}`)
+      if (path.endsWith('/version')) { response.end(JSON.stringify({ data: { version, release: 'synthetic', repoid: 'synthetic' } })); return }
+      const chunks: Buffer[] = []
+      if (request.method !== 'GET') for await (const chunk of request) chunks.push(Buffer.from(chunk))
+      const fields = Object.fromEntries(request.method === 'DELETE' ? url.searchParams : new URLSearchParams(Buffer.concat(chunks).toString()))
+      if (request.method !== 'GET') writes.push({ method: request.method!, path, fields })
+      if (path === wire(groups)) {
+        if (request.method === 'GET') {
+          const rows = [...state.keys()].filter(key => key.startsWith(`${wire(groups)}/`)).sort().map(key => {
+            const group = key.slice(wire(groups).length + 1)
+            return { group, ...(groupComments.has(group) ? { comment: groupComments.get(group) } : {}) }
+          })
+          response.end(JSON.stringify({ data: rows.map(row => ({ ...row, digest: digest(rows) })) })); return
+        }
+        if (mode === 'metadata-reject') { response.writeHead(400).end(JSON.stringify({ message: canary })); return }
+        if (state.has(`${wire(groups)}/${fields.group}`)) { response.writeHead(400).end(JSON.stringify({ message: 'group already exists' })); return }
+        const group = fields.group!.toLowerCase()
+        state.set(`${wire(groups)}/${group}`, [])
+        if (fields.comment !== undefined) groupComments.set(group, fields.comment)
+        response.end(JSON.stringify({ data: null })); return
+      }
+      const match = /^(.*(?:\/rules|\/groups\/[^/]+))(?:\/(\d+))?$/.exec(path)!
+      assert.ok(match)
+      const rules = state.get(match[1]!)!, pos = match[2] === undefined ? undefined : Number(match[2])
+      if (!rules) { response.writeHead(500).end(JSON.stringify({ message: 'no such security group' })); return }
       if (request.method === 'GET') {
-        const rows = [...state.keys()].filter(key => key.startsWith(`${wire(groups)}/`)).sort().map(key => {
-          const group = key.slice(wire(groups).length + 1)
-          return { group, ...(groupComments.has(group) ? { comment: groupComments.get(group) } : {}) }
-        })
-        response.end(JSON.stringify({ data: rows.map(row => ({ ...row, digest: digest(rows) })) })); return
+        if (mode === 'verify-unavailable' && applied) { response.writeHead(403).end(JSON.stringify({ message: canary })); return }
+        const rows = rules.map((rule, index) => ({ ...rule, pos: index, digest: digest(rules) }))
+        response.end(JSON.stringify({ data: mode === 'malformed' ? [{ type: 'in', action: 'DROP', pos: 9, digest: 'bad' }] : pos === undefined ? rows : rows[pos] })); return
       }
-      if (mode === 'metadata-reject') { response.writeHead(400).end(JSON.stringify({ message: canary })); return }
-      if (state.has(`${wire(groups)}/${fields.group}`)) { response.writeHead(400).end(JSON.stringify({ message: 'group already exists' })); return }
-      const group = fields.group!.toLowerCase()
-      state.set(`${wire(groups)}/${group}`, [])
-      if (fields.comment !== undefined) groupComments.set(group, fields.comment)
-      response.end(JSON.stringify({ data: null })); return
-    }
-    const match = /^(.*(?:\/rules|\/groups\/[^/]+))(?:\/(\d+))?$/.exec(path)!
-    assert.ok(match)
-    const rules = state.get(match[1]!)!, pos = match[2] === undefined ? undefined : Number(match[2])
-    if (!rules) { response.writeHead(500).end(JSON.stringify({ message: 'no such security group' })); return }
-    if (request.method === 'GET') {
-      if (mode === 'verify-unavailable' && applied) { response.writeHead(403).end(JSON.stringify({ message: canary })); return }
-      const rows = rules.map((rule, index) => ({ ...rule, pos: index, digest: digest(rules) }))
-      response.end(JSON.stringify({ data: mode === 'malformed' ? [{ type: 'in', action: 'DROP', pos: 9, digest: 'bad' }] : pos === undefined ? rows : rows[pos] })); return
-    }
-    if (path.startsWith(`${wire(groups)}/`) && pos === undefined && request.method === 'DELETE') {
-      if (rules.length) { response.writeHead(500).end(JSON.stringify({ message: 'Security group is not empty' })); return }
-      state.delete(path)
-      groupComments.delete(path.slice(wire(groups).length + 1))
-      response.end(JSON.stringify({ data: null })); return
-    }
-    if (path.startsWith(`${wire(groups)}/`) && (fields.type === 'group' || fields.iface !== undefined)) { response.writeHead(400).end(JSON.stringify({ message: 'unsupported group rule' })); return }
-    if (mode === 'native-race') rules.reverse()
-    if (request.method !== 'POST' && fields.digest !== digest(rules)) { response.writeHead(400).end(JSON.stringify({ message: 'rules digest mismatch' })); return }
-    if (request.method === 'POST') {
-      // The real provider ignores the creation digest/position and prepends.
-      if (mode === 'create-race') rules.push({ type: 'in', action: 'DROP', enable: 1 })
-      const rule: Rule = Object.fromEntries(Object.entries(fields).filter(([key]) => !['digest', 'pos'].includes(key)))
-      rule.enable = Number(rule.enable ?? 0)
-      rules.unshift(rule)
-    } else if (request.method === 'DELETE') rules.splice(pos!, 1)
-    else if (fields.moveto !== undefined && Number(fields.moveto) !== pos) {
-      const boundary = Number(fields.moveto), [rule] = rules.splice(pos!, 1)
-      rules.splice(Math.min(boundary > pos! ? boundary - 1 : boundary, rules.length), 0, rule!)
-    } else {
-      Object.assign(rules[pos!]!, Object.fromEntries(Object.entries(fields).filter(([key]) => !['digest', 'moveto'].includes(key))))
-      if (fields.enable !== undefined) rules[pos!]!.enable = Number(fields.enable)
-    }
-    for (const rule of rules) {
-      delete rule.errors
-      if (rule.type === 'group') {
-        for (const name of Object.keys(rule)) if (!['type', 'action', 'enable', 'iface', 'comment'].includes(name)) delete rule[name]
-        continue
+      if (path.startsWith(`${wire(groups)}/`) && pos === undefined && request.method === 'DELETE') {
+        if (rules.length) { response.writeHead(500).end(JSON.stringify({ message: 'Security group is not empty' })); return }
+        state.delete(path)
+        groupComments.delete(path.slice(wire(groups).length + 1))
+        response.end(JSON.stringify({ data: null })); return
       }
-      for (const field of ['source', 'dest']) {
-        if (rule[field] === 'missing-alias') rule.errors = { ...rule.errors as Record<string, string>, [field]: canary }
+      if (path.startsWith(`${wire(groups)}/`) && (fields.type === 'group' || fields.iface !== undefined)) { response.writeHead(400).end(JSON.stringify({ message: 'unsupported group rule' })); return }
+      if (mode === 'native-race') rules.reverse()
+      if (request.method !== 'POST' && fields.digest !== digest(rules)) { response.writeHead(400).end(JSON.stringify({ message: 'rules digest mismatch' })); return }
+      if (request.method === 'POST') {
+        // The real provider ignores the creation digest/position and prepends.
+        if (mode === 'create-race') rules.push({ type: 'in', action: 'DROP', enable: 1 })
+        const rule: Rule = Object.fromEntries(Object.entries(fields).filter(([key]) => !['digest', 'pos'].includes(key)))
+        rule.enable = Number(rule.enable ?? 0)
+        rules.unshift(rule)
+      } else if (request.method === 'DELETE') rules.splice(pos!, 1)
+      else if (fields.moveto !== undefined && Number(fields.moveto) !== pos) {
+        const boundary = Number(fields.moveto), [rule] = rules.splice(pos!, 1)
+        rules.splice(Math.min(boundary > pos! ? boundary - 1 : boundary, rules.length), 0, rule!)
+      } else {
+        Object.assign(rules[pos!]!, Object.fromEntries(Object.entries(fields).filter(([key]) => !['digest', 'moveto'].includes(key))))
+        if (fields.enable !== undefined) rules[pos!]!.enable = Number(fields.enable)
       }
-      const address = rule.source ?? rule.dest
-      if (address !== undefined && address !== 'missing-alias') rule.ipversion = String(address).includes(':') ? 6 : 4
-      else if (rule.proto === 'icmp' || rule.proto === 'icmpv6') rule.ipversion = rule.proto === 'icmp' ? 4 : 6
-      else delete rule.ipversion
-    }
-    if (mode === 'reference-race' && rules[pos ?? 0]?.type === 'group') state.get(`${wire(groups)}/${rules[pos ?? 0]!.action}`)!.push({ type: 'in', action: 'DROP', enable: 1 })
-    applied = true
-    response.end(JSON.stringify({ data: null }))
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
-  await writeFile(config, JSON.stringify({ version: 1, defaultProfile: 'lab', profiles: { lab: {
-    auth: 'api-token', origin: `https://127.0.0.1:${(server.address() as AddressInfo).port}`, caBundle: caFile,
-    tokenId: 'synthetic@pve!rules', token: { env: 'RULES_TOKEN' }, writes: { operations: [operationId('POST', batch), operationId('POST', groups), operationId('DELETE', `${groups}/{group}`), ...scopes.flatMap(scope =>
-      [operationId('POST', scope.path), operationId('PUT', `${scope.path}/{pos}`), operationId('DELETE', `${scope.path}/{pos}`)])] },
-  } } }), { mode: 0o600 })
-  const command = async (verb: string, path: string, api: Record<string, unknown>, flags: string[] = [], privateResult = true, extraEnv: Record<string, string> = {}) => {
-    const body = join(scratch, 'request.json')
-    await writeFile(body, JSON.stringify(api), { mode: 0o600 })
-    const child = spawn(process.execPath, [executable, verb, path, '--body-file', body, ...flags, '--config', config, '--format', 'json'], {
-      env: { ...environment, RULES_TOKEN: 'synthetic-token', RULE_COMMENT: canary, PROXMOX_AXI_WRITE_LOG: log, PROXMOX_AXI_RESULT_FD: privateResult ? '3' : '', ...extraEnv },
-      stdio: ['ignore', 'pipe', 'pipe', ...(privateResult ? ['pipe' as const] : [])],
+      for (const rule of rules) {
+        delete rule.errors
+        if (rule.type === 'group') {
+          for (const name of Object.keys(rule)) if (!['type', 'action', 'enable', 'iface', 'comment'].includes(name)) delete rule[name]
+          continue
+        }
+        for (const field of ['source', 'dest']) {
+          if (rule[field] === 'missing-alias') rule.errors = { ...rule.errors as Record<string, string>, [field]: canary }
+        }
+        const address = rule.source ?? rule.dest
+        if (address !== undefined && address !== 'missing-alias') rule.ipversion = String(address).includes(':') ? 6 : 4
+        else if (rule.proto === 'icmp' || rule.proto === 'icmpv6') rule.ipversion = rule.proto === 'icmp' ? 4 : 6
+        else delete rule.ipversion
+      }
+      if (mode === 'reference-race' && rules[pos ?? 0]?.type === 'group') state.get(`${wire(groups)}/${rules[pos ?? 0]!.action}`)!.push({ type: 'in', action: 'DROP', enable: 1 })
+      applied = true
+      response.end(JSON.stringify({ data: null }))
     })
-    let stdout = '', stderr = '', bytes = Buffer.alloc(0)
-    child.stdout!.on('data', chunk => { stdout += chunk.toString() })
-    child.stderr!.on('data', chunk => { stderr += chunk.toString() })
-    if (privateResult) (child.stdio[3] as Readable).on('data', chunk => { bytes = Buffer.concat([bytes, chunk]) })
-    const code = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
-    assert.equal(stderr, '')
-    assert.equal((stdout + stderr).includes(canary), false)
-    if (bytes.length) assert.equal(bytes.readUInt32BE(0), bytes.length - 4)
-    return { code, value: JSON.parse(stdout), frame: bytes.length ? JSON.parse(bytes.subarray(4).toString()) : undefined }
-  }
-  const saved = async (intent: string) => JSON.parse(await readFile(join(`${log}.d`, `${intent}.json`), 'utf8'))
-  const confirmed = async (verb: string, path: string, api: Record<string, unknown>) => {
-    const before = writes.length, preview = await command(verb, path, api, ['--preview'])
-    assert.equal(preview.code, 0)
-    assert.equal(writes.length, before)
-    return command(verb, path, api, ['--confirm', preview.value.confirmation])
-  }
-  for (const release of [{ name: 'legacy-8.2.7', version: '8.2.7', source: '192.0.2.0/24' }, { name: 'published-current', version: '9.2.1', source: '2001:db8::/64' }]) {
-    version = release.version
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      await writeFile(config, JSON.stringify({ version: 1, defaultProfile: 'lab', profiles: { lab: {
+        auth: 'api-token', origin: `https://127.0.0.1:${(server.address() as AddressInfo).port}`, caBundle: caFile,
+        tokenId: 'synthetic@pve!rules', token: { env: 'RULES_TOKEN' }, writes: { operations: [operationId('POST', batch), operationId('POST', groups), operationId('DELETE', `${groups}/{group}`), ...scopes.flatMap(scope =>
+          [operationId('POST', scope.path), operationId('PUT', `${scope.path}/{pos}`), operationId('DELETE', `${scope.path}/{pos}`)])] },
+      } } }), { mode: 0o600 })
+      const command = async (verb: string, path: string, api: Record<string, unknown>, flags: string[] = [], privateResult = true, extraEnv: Record<string, string> = {}) => {
+        await writeFile(body, JSON.stringify(api), { mode: 0o600 })
+        const child = spawn(process.execPath, [executable, verb, path, '--body-file', body, ...flags, '--config', config, '--format', 'json'], {
+          env: { ...environment, RULES_TOKEN: 'synthetic-token', RULE_COMMENT: canary, PROXMOX_AXI_WRITE_LOG: log, PROXMOX_AXI_RESULT_FD: privateResult ? '3' : '', ...extraEnv },
+          stdio: ['ignore', 'pipe', 'pipe', ...(privateResult ? ['pipe' as const] : [])],
+        })
+        let stdout = '', stderr = '', bytes = Buffer.alloc(0)
+        child.stdout!.on('data', chunk => { stdout += chunk.toString() })
+        child.stderr!.on('data', chunk => { stderr += chunk.toString() })
+        if (privateResult) (child.stdio[3] as Readable).on('data', chunk => { bytes = Buffer.concat([bytes, chunk]) })
+        const code = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
+        assert.equal(stderr, '')
+        assert.equal((stdout + stderr).includes(canary), false)
+        if (bytes.length) assert.equal(bytes.readUInt32BE(0), bytes.length - 4)
+        return { code, value: JSON.parse(stdout), frame: bytes.length ? JSON.parse(bytes.subarray(4).toString()) : undefined }
+      }
+      const saved = async (intent: string) => JSON.parse(await readFile(join(`${log}.d`, `${intent}.json`), 'utf8'))
+      const confirmed = async (verb: string, path: string, api: Record<string, unknown>) => {
+        const before = writes.length, preview = await command(verb, path, api, ['--preview'])
+        assert.equal(preview.code, 0)
+        assert.equal(writes.length, before)
+        return command(verb, path, api, ['--confirm', preview.value.confirmation])
+      }
     for (const scope of scopes) {
       state.set(wire(scope.path), initial())
       const item = `${scope.path}/{pos}`
@@ -594,11 +596,18 @@ test('ordered firewall changes stage disabled creation and guard later mutations
       assert.equal(disabled.value.error.code, 'WRITE_DISABLED')
       assert.equal(requests.length, before)
     }
+    for (const name of (await readdir(`${log}.d`)).filter(name => name.endsWith('.json'))) {
+      const record = await readFile(join(`${log}.d`, name), 'utf8')
+      assert.equal(record.includes(canary), false)
+      assert.equal(record.includes('192.0.2.0/24'), false)
+      assert.equal(record.includes('2001:db8::/64'), false)
+    }
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
   }
-  for (const name of (await readdir(`${log}.d`)).filter(name => name.endsWith('.json'))) {
-    const record = await readFile(join(`${log}.d`, name), 'utf8')
-    assert.equal(record.includes(canary), false)
-    assert.equal(record.includes('192.0.2.0/24'), false)
-    assert.equal(record.includes('2001:db8::/64'), false)
-  }
+  const settled = await Promise.allSettled([
+    { name: 'legacy-8.2.7', version: '8.2.7', source: '192.0.2.0/24' },
+    { name: 'published-current', version: '9.2.1', source: '2001:db8::/64' },
+  ].map(runRelease))
+  const failure = settled.find(outcome => outcome.status === 'rejected')
+  if (failure) throw failure.reason
 })

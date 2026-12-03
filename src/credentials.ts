@@ -1,10 +1,9 @@
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { Ajv } from 'ajv'
-import schema from './profile-schema.json' with { type: 'json' }
 import { Failure } from './errors.js'
 import { readPrivateFile } from './private-file.js'
 import { PrivateResults } from './private-results.js'
+import validateProfileSchema from './profile-validator.js'
 
 export type SecretRef = { env: string } | { file: string }
 interface Profile { auth: 'api-token' | 'ticket' | 'password', origin: string, tokenId?: string, userId?: string, token?: SecretRef,
@@ -24,7 +23,9 @@ export interface Credentials {
   diagnostics: { profile: string, source: string, tokenSource: string }
 }
 
-const validateProfile = new Ajv({ strict: false }).compile<Profile>(schema)
+function validateProfile(value: unknown): value is Profile {
+  return validateProfileSchema(value)
+}
 const invalid = () => new Failure('CONFIG_INVALID', 'Invalid authentication profile or configuration.', 'Use one explicit authentication branch with SecretRefs; see proxmox-axi get --help.')
 
 export async function resolveSecret(reference: SecretRef, verifyAcl = false): Promise<string> {

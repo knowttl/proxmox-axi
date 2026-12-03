@@ -1,10 +1,43 @@
 import type { Contract, VendorSchema } from '../src/contract.ts'
 import type { OperationPolicy } from './route-cases.ts'
-import { readFileSync, writeFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Ajv } from 'ajv'
+import standaloneCode from 'ajv/dist/standalone/index.js'
+import ucs2lengthModule from 'ajv/dist/runtime/ucs2length.js'
 import { captures, replay, routeKey, compareCatalogues } from './catalogue.ts'
 import { reviewWrite } from './write-policy.ts'
 import { namedFormatPattern, parameterProperties, propertyFormatPattern } from '../src/property-format.ts'
+
+if (process.argv.includes('--dist')) {
+  const root = new URL('../', import.meta.url)
+  const { contracts } = JSON.parse(readFileSync(new URL('dist/contracts.json', root), 'utf8')) as { contracts: Contract[] }
+  const contractsDir = fileURLToPath(new URL('dist/contracts', root))
+  rmSync(contractsDir, { recursive: true, force: true })
+  const byRelease = new Map<string, Contract[]>()
+  for (const contract of contracts) {
+    const list = byRelease.get(contract.release)
+    if (list) list.push(contract)
+    else byRelease.set(contract.release, [contract])
+  }
+  for (const [release, entries] of byRelease) {
+    const releaseDir = join(contractsDir, release)
+    mkdirSync(releaseDir, { recursive: true })
+    const routes: [string, string, boolean][] = []
+    for (const contract of entries) {
+      const fileName = `${createHash('sha256').update(`${contract.method}\0${contract.path}`).digest('hex').slice(0, 32)}.json`
+      writeFileSync(join(releaseDir, fileName), `${JSON.stringify(contract)}\n`)
+      routes.push([contract.method, contract.path, contract.callable])
+    }
+    writeFileSync(join(releaseDir, 'routes.json'), `${JSON.stringify(routes)}\n`)
+  }
+  copyFileSync(new URL('src/profile-validator.js', root), new URL('dist/profile-validator.js', root))
+  copyFileSync(new URL('src/profile-validator.d.ts', root), new URL('dist/profile-validator.d.ts', root))
+  process.exit(0)
+}
 
 interface InvocationSchema {
   [key: string]: unknown
@@ -195,8 +228,22 @@ const outputs = {
       ...(variants[0]!.policy.secrets === 'private-result' ? { privateResult: true } : {}), catalogues: variants.map(operation => operation.release) }]
   })] },
 }
-for (const [path, value] of Object.entries(outputs)) {
-  const expected = `${JSON.stringify(value, null, 2)}\n`
+const profileSchema = JSON.parse(read('src/profile-schema.json'))
+const ajv = new Ajv({ strict: false, code: { source: true, esm: true } })
+const ucs2Fn = typeof ucs2lengthModule === 'function' ? ucs2lengthModule : (ucs2lengthModule as unknown as { default: (str: string) => number }).default
+const ucs2Source = ucs2Fn.toString().replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim()
+const standalone = (typeof standaloneCode === 'function' ? standaloneCode : standaloneCode.default) as (instance: Ajv, validate: ReturnType<Ajv['compile']>) => string
+const rawProfileValidator = standalone(ajv, ajv.compile(profileSchema))
+const profileValidator = `${rawProfileValidator.replaceAll('require("ajv/dist/runtime/ucs2length").default', `(${ucs2Source})`)}\n`
+assert.equal(profileValidator.includes('require('), false, 'Generated profile validator must not contain runtime require() calls')
+const profileValidatorDts = 'declare function validateProfile(data: unknown): boolean\nexport default validateProfile\n'
+
+const textOutputs: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(outputs).map(([path, value]) => [path, `${JSON.stringify(value, null, 2)}\n`])),
+  'src/profile-validator.js': profileValidator,
+  'src/profile-validator.d.ts': profileValidatorDts,
+}
+for (const [path, expected] of Object.entries(textOutputs)) {
   if (process.argv.includes('--check')) {
     if (read(path) !== expected) throw new Error(`${path} is stale; run pnpm generate`)
   } else writeFileSync(new URL(path, root), expected)

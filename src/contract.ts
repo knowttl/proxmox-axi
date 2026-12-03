@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs'
-import { createPrivateKey, X509Certificate } from 'node:crypto'
+import { createHash, createPrivateKey, X509Certificate } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Failure } from './errors.js'
 import constraints from './vendor-constraints.json' with { type: 'json' }
 import { namedFormatPattern, parameterProperties, propertyFormatPattern } from './property-format.js'
@@ -39,12 +41,68 @@ export interface Contract {
     stateBinding?: { kind: 'firewall-rules', path: string } }
   invocation: unknown
 }
-export const contracts: Contract[] = JSON.parse(readFileSync(new URL('./contracts.json', import.meta.url), 'utf8')).contracts
+const contractsDir = fileURLToPath(new URL('./contracts', import.meta.url))
+let knownReleases: Set<string> | undefined
+const contractCache = new Map<string, Contract | undefined>()
+const routesCache = new Map<string, { method: string, path: string, callable: boolean }[]>()
+
 const invalid = () => new Failure('INVALID_INPUT', 'Input does not match the selected vendor contract.', 'Use schema <method> <template> --catalogue <release> to inspect parameters.', 2)
 
+function isKnownRelease(release: string): boolean {
+  knownReleases ??= new Set(readdirSync(contractsDir))
+  return knownReleases.has(release)
+}
+
+function normalizeVerb(method: string): string {
+  return ({ create: 'POST', set: 'PUT' } as Record<string, string>)[method.toLowerCase()] ?? method.toUpperCase()
+}
+
+function routeFileName(method: string, path: string): string {
+  return `${createHash('sha256').update(`${method}\0${path}`).digest('hex').slice(0, 32)}.json`
+}
+
+export function listContracts(release: string): { method: string, path: string, callable: boolean }[] {
+  const cached = routesCache.get(release)
+  if (cached) return cached
+  if (!isKnownRelease(release)) return []
+  try {
+    const parsed = JSON.parse(readFileSync(join(contractsDir, release, 'routes.json'), 'utf8')) as [string, string, boolean][]
+    const list = parsed.map(([method, path, callable]) => ({ method, path, callable }))
+    routesCache.set(release, list)
+    return list
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      routesCache.set(release, [])
+      return []
+    }
+    throw error
+  }
+}
+
+export function hasContract(method: string, path: string, release: string): boolean {
+  return findContract(method, path, release) !== undefined
+}
+
+export function findContract(method: string, path: string, release: string): Contract | undefined {
+  if (!isKnownRelease(release)) return undefined
+  const verb = normalizeVerb(method)
+  const key = `${release}\0${verb}\0${path}`
+  if (contractCache.has(key)) return contractCache.get(key)
+  try {
+    const contract = JSON.parse(readFileSync(join(contractsDir, release, routeFileName(verb, path)), 'utf8')) as Contract
+    contractCache.set(key, contract)
+    return contract
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      contractCache.set(key, undefined)
+      return undefined
+    }
+    throw error
+  }
+}
+
 export function selectContract(method: string, path: string, release: string): Contract {
-  const verb = ({ create: 'POST', set: 'PUT' } as Record<string, string>)[method.toLowerCase()] ?? method.toUpperCase()
-  const contract = contracts.find(operation => operation.method === verb && operation.path === path && operation.release === release)
+  const contract = findContract(method, path, release)
   if (!contract) throw invalid()
   return contract
 }
