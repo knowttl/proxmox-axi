@@ -98,6 +98,12 @@ test('parameter boundary rejects a task limit below the vendor minimum', () => {
 
 test('unknown route has no invocation contract', () => {
   assert.throws(() => selectContract('GET', '/unknown-new-route', 'published-current'), { code: 'INVALID_INPUT' })
+  const overlong = 'a'.repeat(256)
+  for (const args of [['inventory'], ['schema', 'get', '/version']]) {
+    const result = spawnSync(process.execPath, ['bin/proxmox-axi.mjs', ...args, '--catalogue', overlong, '--format', 'json'], { encoding: 'utf8' })
+    assert.equal(result.status, 2, result.stdout + result.stderr)
+    assert.equal(JSON.parse(result.stdout).error.code, 'INVALID_INPUT')
+  }
 })
 
 for (const args of [['inventory'], ['schema', 'get', '/version']]) {

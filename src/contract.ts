@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, X509Certificate } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Failure } from './errors.js'
@@ -42,11 +42,16 @@ export interface Contract {
   invocation: unknown
 }
 const contractsDir = fileURLToPath(new URL('./contracts', import.meta.url))
-const releasePattern = /^[a-z0-9][a-z0-9.-]*$/
+let knownReleases: Set<string> | undefined
 const contractCache = new Map<string, Contract | undefined>()
 const routesCache = new Map<string, { method: string, path: string, callable: boolean }[]>()
 
 const invalid = () => new Failure('INVALID_INPUT', 'Input does not match the selected vendor contract.', 'Use schema <method> <template> --catalogue <release> to inspect parameters.', 2)
+
+function isKnownRelease(release: string): boolean {
+  knownReleases ??= new Set(readdirSync(contractsDir))
+  return knownReleases.has(release)
+}
 
 function normalizeVerb(method: string): string {
   return ({ create: 'POST', set: 'PUT' } as Record<string, string>)[method.toLowerCase()] ?? method.toUpperCase()
@@ -59,7 +64,7 @@ function routeFileName(method: string, path: string): string {
 export function listContracts(release: string): { method: string, path: string, callable: boolean }[] {
   const cached = routesCache.get(release)
   if (cached) return cached
-  if (!releasePattern.test(release)) return []
+  if (!isKnownRelease(release)) return []
   try {
     const parsed = JSON.parse(readFileSync(join(contractsDir, release, 'routes.json'), 'utf8')) as [string, string, boolean][]
     const list = parsed.map(([method, path, callable]) => ({ method, path, callable }))
@@ -79,7 +84,7 @@ export function hasContract(method: string, path: string, release: string): bool
 }
 
 export function findContract(method: string, path: string, release: string): Contract | undefined {
-  if (!releasePattern.test(release)) return undefined
+  if (!isKnownRelease(release)) return undefined
   const verb = normalizeVerb(method)
   const key = `${release}\0${verb}\0${path}`
   if (contractCache.has(key)) return contractCache.get(key)
