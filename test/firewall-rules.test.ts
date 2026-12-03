@@ -604,8 +604,10 @@ test('ordered firewall changes stage disabled creation and guard later mutations
     }
     } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
   }
-  await Promise.all([
+  const settled = await Promise.allSettled([
     { name: 'legacy-8.2.7', version: '8.2.7', source: '192.0.2.0/24' },
     { name: 'published-current', version: '9.2.1', source: '2001:db8::/64' },
   ].map(runRelease))
+  const failure = settled.find(outcome => outcome.status === 'rejected')
+  if (failure) throw failure.reason
 })
