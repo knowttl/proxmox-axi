@@ -40,25 +40,23 @@ The local check is `pnpm install --frozen-lockfile --prefer-offline --config.con
 
 #### Per-route contract files, standalone profile validator, and `firewall-rules` release concurrency
 
-`pnpm build` writes one self-contained JSON file per `(release, method, path)` plus per-release `routes.json` and `releases.json` into a unique generation directory (`dist/contracts/gen-<hash>-<nonce>/`), publishes it with a single atomic rename of `dist/contracts/current.json` coordinated with cleanup via `.publish.lock`, and repairs any damaged generation on rebuild.
-Readers resolve route files, miss checks, and batch child route lookups against one retained generation from `current.json` and reset in-process caches whenever the active generation changes, so each CLI invocation reads only the route file it needs instead of parsing 11 MB of JSON, and a missing route file is a definite miss only when that generation's route list omits it.
+`pnpm build` clears `dist/contracts` and writes one self-contained JSON file per `(release, method, path)` plus a per-release `routes.json` (`dist/contracts/<release>/`).
+The CLI reads one route file per lookup and `routes.json` for listings and batch child route selection, avoiding parsing the full 11 MB `contracts.json` on every invocation.
 `node scripts/generate.ts` also emits an Ajv standalone validation module (`src/profile-validator.js`, copied to `dist/profile-validator.js` at build) directly from `src/profile-schema.json` with `node scripts/generate.ts --check` failing if it is stale, so the CLI imports only the generated module at runtime and never loads `ajv`.
 `test/firewall-rules.test.ts` runs its two independent releases (`legacy-8.2.7` and `published-current`) concurrently with isolated servers, state, configs and logs, settling both lanes before rethrowing any failure.
 
-Interleaved per-spawn CLI latency vs `main` `8cda488` (20 iterations, Node v24.21.0, 12-CPU Linux host, 1-min load 10.29 -> 14.61):
-- `get /version`: 297.3 ms median (412.9 ms mean, 240.1 ms min) -> 148.8 ms median (173.3 ms mean, 104.6 ms min)
-- invalid route (`get /unknown-new-route`): 293.2 ms median (360.3 ms mean, 210.2 ms min) -> 106.7 ms median (116.0 ms mean, 75.6 ms min)
+Per-spawn CLI latency vs `main` `8cda488` on a 24-CPU WSL2 host (20 iterations, Node v24.14.0):
+- `get /version`: 132.2 ms median (132.1 ms mean, 122.8 ms min; load 0.43 -> 0.47) -> 45.3 ms median (44.8 ms mean, 40.5 ms min; load 4.73 -> 4.73)
+- invalid route (`get /unknown-new-route`): 123.5 ms median (124.0 ms mean, 119.7 ms min; load 0.43 -> 0.47) -> 40.1 ms median (40.3 ms mean, 37.3 ms min; load 4.73 -> 4.73)
 
-Measured full `pnpm test:selective` (`pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`) runs of this implementation on the same heavily contested shared 12-CPU Linux host (Node v24.21.0; sustained unrelated background load prevented sub-300 s wall time on this host):
+Measured full `pnpm test:selective` (`pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`) on the same 24-CPU WSL2 host (Node v24.14.0):
 
-| Run | Command | Exit code | Wall clock | Concurrent phase | Serial wall-clock phase | 1-min load (start -> end) |
-|---|---|---|---|---|---|---|
-| Run 1 | `pnpm test:selective` | 0 | 516.24 s | 429.95 s | 57.64 s | 20.48 -> 16.42 (peaked 54.29 mid-run) |
-| Run 2 | `pnpm test:selective` | 0 | 504.16 s | 411.21 s | 63.43 s | 13.22 -> 19.87 (peaked 63.54 mid-run) |
-| Run 3 (final head) | `pnpm test:selective` | 0 | 929.16 s | 739.24 s | 122.53 s | 29.17 -> 31.28 (peaked 46.40 mid-run) |
+| Command | Exit code | Wall clock | Concurrent phase | Serial wall-clock phase | 1-min load (start -> end) |
+|---|---|---|---|---|---|
+| `pnpm test:selective` | 0 | 166.67 s | 119.48 s | 36.41 s | 3.91 -> 17.91 |
 
-All runs preserve all 1,059 baseline tests (1,018 concurrent with 994 passed and 24 skipped Artium fixture tests, plus 41 serial wall-clock tests passed) with identical test names and counts, plus 2 new tests in `test/contract-store-and-validator.test.mts` (1,061 total: 1,020 concurrent with 996 passed and 24 skipped; 41 serial wall-clock passed).
-A seeded failing assertion in `test/error-response.test.mts` (`status + 1`) exits `1` (`ERR_ASSERTION`).
+The run preserves all 1,059 baseline tests from `main` `8cda488` (1,018 concurrent with 994 passed and 24 skipped Artium fixture tests, plus 41 serial wall-clock tests passed) with identical test names and counts, plus 1 new test in `test/profile-validator.test.mts` (`generated profile validator matches Ajv compiled directly from profile-schema.json`, 1,060 total: 1,019 concurrent with 995 passed and 24 skipped; 41 serial wall-clock passed).
+A seeded failing assertion in `test/profile-validator.test.mts` exits `1` (`ERR_ASSERTION`), and modifying `src/profile-validator.js` fails `node scripts/generate.ts --check` with exit `1`.
 
 Earlier lane-pool comparison on the same 24-CPU host (Node 24.14.0, fresh detached worktrees):
 

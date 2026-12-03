@@ -1,5 +1,5 @@
 import { lstat } from 'node:fs/promises'
-import { buildPath, findContract, resolveContractRoute, selectContract, validateOperationResponse, type Contract } from './contract.js'
+import { buildPath, findContract, listContracts, selectContract, validateOperationResponse, type Contract } from './contract.js'
 import type { Credentials } from './credentials.js'
 import { executeRequest, readVersion } from './transport.js'
 import { readPrivateFile } from './private-file.js'
@@ -79,15 +79,19 @@ async function invocation(credentials: Credentials, contract: Contract, input: R
         throw new Failure('INVALID_INPUT', 'Invalid node-relative batch child.', 'Use canonical node-relative paths and explicit methods.', 2)
       }
       const literal = `/nodes/${values.node}/${command.path}`
-      const resolved = resolveContractRoute(contract.release, candidate => {
-        if (candidate.method !== command.method) return undefined
+      let found: Contract | undefined
+      let pathValues: Record<string, unknown> = {}
+      for (const candidate of listContracts(contract.release)) {
+        if (candidate.method !== command.method) continue
         const names: string[] = []
         const pattern = candidate.path.split('/').map(part => part.startsWith('{') ? (names.push(part.slice(1, -1)), '([^/]+)') : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/')
         const match = new RegExp(`^${pattern}$`).exec(literal)
-        return match ? { names, match } : undefined
-      })
-      const found = resolved?.contract
-      const pathValues: Record<string, unknown> = resolved ? Object.fromEntries(resolved.match.names.map((name, index) => [name, resolved.contract.parameters.properties?.[name]?.type === 'integer' ? Number(resolved.match.match[index + 1]) : resolved.match.match[index + 1]])) : {}
+        if (!match) continue
+        found = findContract(candidate.method, candidate.path, contract.release)
+        if (!found) continue
+        pathValues = Object.fromEntries(names.map((name, index) => [name, found!.parameters.properties?.[name]?.type === 'integer' ? Number(match[index + 1]) : match[index + 1]]))
+        break
+      }
       if (!found || Object.keys(command.args ?? {}).some(key => Object.hasOwn(pathValues, key))) throw new Failure('INVALID_INPUT', 'Unknown child route or duplicate path parameter.', 'Inspect the child schema.', 2)
       const child = await invocation(credentials, found, { ...pathValues, ...command.args }, budget, depth + 1)
       children.push(child)

@@ -1,8 +1,10 @@
-import { createPrivateKey, X509Certificate } from 'node:crypto'
+import { createHash, createPrivateKey, X509Certificate } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Failure } from './errors.js'
 import constraints from './vendor-constraints.json' with { type: 'json' }
 import { namedFormatPattern, parameterProperties, propertyFormatPattern } from './property-format.js'
-import { createContractStore, type RouteSummary } from './contract-store.js'
 
 export interface VendorSchema {
   type?: string
@@ -39,24 +41,67 @@ export interface Contract {
     stateBinding?: { kind: 'firewall-rules', path: string } }
   invocation: unknown
 }
-const store = createContractStore<Contract>(new URL('./contracts', import.meta.url))
+const contractsDir = fileURLToPath(new URL('./contracts', import.meta.url))
+const releasePattern = /^[a-z0-9][a-z0-9.-]*$/
+const contractCache = new Map<string, Contract | undefined>()
+const routesCache = new Map<string, { list: { method: string, path: string, callable: boolean }[], keys: Set<string> }>()
 
 const invalid = () => new Failure('INVALID_INPUT', 'Input does not match the selected vendor contract.', 'Use schema <method> <template> --catalogue <release> to inspect parameters.', 2)
 
+function normalizeVerb(method: string): string {
+  return ({ create: 'POST', set: 'PUT' } as Record<string, string>)[method.toLowerCase()] ?? method.toUpperCase()
+}
+
+function routeFileName(method: string, path: string): string {
+  return `${createHash('sha256').update(`${method}\0${path}`).digest('hex').slice(0, 32)}.json`
+}
+
+function loadReleaseRoutes(release: string): { list: { method: string, path: string, callable: boolean }[], keys: Set<string> } {
+  const cached = routesCache.get(release)
+  if (cached) return cached
+  if (!releasePattern.test(release)) return { list: [], keys: new Set() }
+  try {
+    const parsed = JSON.parse(readFileSync(join(contractsDir, release, 'routes.json'), 'utf8')) as [string, string, boolean][]
+    const entry = {
+      list: parsed.map(([method, path, callable]) => ({ method, path, callable })),
+      keys: new Set(parsed.map(([method, path]) => `${method}\0${path}`)),
+    }
+    routesCache.set(release, entry)
+    return entry
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      const empty = { list: [], keys: new Set<string>() }
+      routesCache.set(release, empty)
+      return empty
+    }
+    throw error
+  }
+}
+
 export function hasContract(method: string, path: string, release: string): boolean {
-  return store.hasContract(method, path, release)
+  return loadReleaseRoutes(release).keys.has(`${normalizeVerb(method)}\0${path}`)
 }
 
 export function listContracts(release: string): { method: string, path: string, callable: boolean }[] {
-  return store.listContracts(release)
+  return loadReleaseRoutes(release).list
 }
 
 export function findContract(method: string, path: string, release: string): Contract | undefined {
-  return store.findContract(method, path, release)
-}
-
-export function resolveContractRoute<R>(release: string, match: (candidate: RouteSummary) => R | undefined): { contract: Contract, match: R } | undefined {
-  return store.resolveRoute(release, match)
+  if (!releasePattern.test(release)) return undefined
+  const verb = normalizeVerb(method)
+  const key = `${release}\0${verb}\0${path}`
+  if (contractCache.has(key)) return contractCache.get(key)
+  try {
+    const contract = JSON.parse(readFileSync(join(contractsDir, release, routeFileName(verb, path)), 'utf8')) as Contract
+    contractCache.set(key, contract)
+    return contract
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      contractCache.set(key, undefined)
+      return undefined
+    }
+    throw error
+  }
 }
 
 export function selectContract(method: string, path: string, release: string): Contract {

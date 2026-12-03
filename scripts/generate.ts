@@ -1,23 +1,41 @@
 import type { Contract, VendorSchema } from '../src/contract.ts'
 import type { OperationPolicy } from './route-cases.ts'
 import assert from 'node:assert/strict'
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Ajv } from 'ajv'
 import standaloneCode from 'ajv/dist/standalone/index.js'
 import ucs2lengthModule from 'ajv/dist/runtime/ucs2length.js'
 import { captures, replay, routeKey, compareCatalogues } from './catalogue.ts'
 import { reviewWrite } from './write-policy.ts'
 import { namedFormatPattern, parameterProperties, propertyFormatPattern } from '../src/property-format.ts'
-import { writeContractStore } from '../src/contract-store.ts'
 
 if (process.argv.includes('--dist')) {
   const root = new URL('../', import.meta.url)
   const { contracts } = JSON.parse(readFileSync(new URL('dist/contracts.json', root), 'utf8')) as { contracts: Contract[] }
-  writeContractStore(contracts, new URL('dist/contracts', root))
+  const contractsDir = fileURLToPath(new URL('dist/contracts', root))
+  rmSync(contractsDir, { recursive: true, force: true })
+  const byRelease = new Map<string, Contract[]>()
+  for (const contract of contracts) {
+    const list = byRelease.get(contract.release)
+    if (list) list.push(contract)
+    else byRelease.set(contract.release, [contract])
+  }
+  for (const [release, entries] of byRelease) {
+    const releaseDir = join(contractsDir, release)
+    mkdirSync(releaseDir, { recursive: true })
+    const routes: [string, string, boolean][] = []
+    for (const contract of entries) {
+      const fileName = `${createHash('sha256').update(`${contract.method}\0${contract.path}`).digest('hex').slice(0, 32)}.json`
+      writeFileSync(join(releaseDir, fileName), `${JSON.stringify(contract)}\n`)
+      routes.push([contract.method, contract.path, contract.callable])
+    }
+    writeFileSync(join(releaseDir, 'routes.json'), `${JSON.stringify(routes)}\n`)
+  }
   copyFileSync(new URL('src/profile-validator.js', root), new URL('dist/profile-validator.js', root))
   copyFileSync(new URL('src/profile-validator.d.ts', root), new URL('dist/profile-validator.d.ts', root))
-  rmSync(new URL('dist/contracts-index.json', root), { force: true })
   process.exit(0)
 }
 
