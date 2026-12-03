@@ -40,14 +40,23 @@ The local check is `pnpm install --frozen-lockfile --prefer-offline --config.con
 
 #### Per-route contract files, standalone profile validator, and `firewall-rules` release concurrency
 
-`pnpm build` writes one self-contained JSON file per `(release, method, path)` plus a per-release `routes.json` and `releases.json` into a temporary directory and swaps `dist/contracts` into place atomically, so each CLI invocation reads only the single contract file it needs instead of parsing 11 MB of JSON, and a missing route file is treated as a definite miss only when that generation's route list omits it.
+`pnpm build` writes one self-contained JSON file per `(release, method, path)` plus per-release `routes.json` and `releases.json` into a content-addressed generation directory (`dist/contracts/gen-<hash>/`), then publishes that generation with a single atomic rename of `dist/contracts/current.json`.
+Readers resolve both route files and miss checks against the active generation from `current.json` and reset in-process caches whenever the active generation changes, so each CLI invocation reads only the route file it needs instead of parsing 11 MB of JSON, and a missing route file is a definite miss only when that generation's route list omits it.
 `node scripts/generate.ts` also emits an Ajv standalone validation module (`src/profile-validator.js`, copied to `dist/profile-validator.js` at build) directly from `src/profile-schema.json` with `node scripts/generate.ts --check` failing if it is stale, so the CLI imports only the generated module at runtime and never loads `ajv`.
 `test/firewall-rules.test.ts` runs its two independent releases (`legacy-8.2.7` and `published-current`) concurrently with isolated servers, state, configs and logs, settling both lanes before rethrowing any failure.
 
-Baseline same-host `pnpm test:selective` comparison on a 24-CPU Linux host (Node v24.21.0) showed wall time dropping from 511.73 s (`main` `8cda488`, 1-min load 18.48 -> 6.38) to 187.63 s (1-min load 3.05 -> 18.72).
-With the atomic per-route contract store and build-generated standalone validator, interleaved per-spawn CLI latency on a busy 12-CPU Linux host (Node v24.21.0, 20 iterations, 1-min load 56.36 -> 50.66) dropped from 730.3 ms median (731.0 ms mean) to 298.1 ms median (324.1 ms mean) for `get /version` and from 637.3 ms median (677.1 ms mean) to 176.5 ms median (222.3 ms mean) for an invalid route (`get /unknown-new-route`).
+Interleaved per-spawn CLI latency vs `main` `8cda488` (20 iterations, Node v24.21.0, 12-CPU Linux host, 1-min load 10.29 -> 14.61):
+- `get /version`: 297.3 ms median (412.9 ms mean, 240.1 ms min) -> 148.8 ms median (173.3 ms mean, 104.6 ms min)
+- invalid route (`get /unknown-new-route`): 293.2 ms median (360.3 ms mean, 210.2 ms min) -> 106.7 ms median (116.0 ms mean, 75.6 ms min)
 
-Full `pnpm test:selective` runs pass with 0 failures and preserve all 1,059 baseline tests (including 24 skipped Artium fixture tests) plus 2 added tests for atomic contract-store rebuild interruption and standalone validator parity (1,061 total: 1,020 concurrent with 996 passed and 24 skipped, plus 41 serial wall-clock tests passed).
+Measured full `pnpm test:selective` (`pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`) runs of this implementation on the same shared 12-CPU Linux host (Node v24.21.0):
+
+| Run | Command | Exit code | Wall clock | Concurrent phase | Serial wall-clock phase | 1-min load (start -> end) |
+|---|---|---|---|---|---|---|
+| Run 1 | `pnpm test:selective` | 0 | 516.24 s | 429.95 s | 57.64 s | 20.48 -> 16.42 (peaked 54.29 mid-run) |
+| Run 2 | `pnpm test:selective` | 0 | 504.16 s | 411.21 s | 63.43 s | 13.22 -> 19.87 (peaked 63.54 mid-run) |
+
+Both runs preserve all 1,059 baseline tests (1,018 concurrent with 994 passed and 24 skipped Artium fixture tests, plus 41 serial wall-clock tests passed) with identical test names and counts, plus 2 new tests in `test/contract-store-and-validator.test.mts` (1,061 total: 1,020 concurrent with 996 passed and 24 skipped; 41 serial wall-clock passed).
 A seeded failing assertion in `test/error-response.test.mts` (`status + 1`) exits `1` (`ERR_ASSERTION`).
 
 Earlier lane-pool comparison on the same 24-CPU host (Node 24.14.0, fresh detached worktrees):

@@ -55,18 +55,32 @@ test('interrupted contract store rebuild preserves the previous complete generat
     const gen2 = makeContracts('generation-2', gen2Routes)
 
     writeContractStore(gen1, storeDir)
+    const gen1Pointer = JSON.parse(readFileSync(join(storeDir, 'current.json'), 'utf8')) as { generation: string }
     const existingReader = createContractStore<TestContract>(storeDir)
     assert.equal(existingReader.findContract('GET', '/version', 'published-current')?.description, 'generation-1')
+    assert.equal(existingReader.hasContract('GET', '/legacy-only', 'legacy-8.2.7'), true)
+    assert.equal(existingReader.listContracts('legacy-8.2.7').length, 5)
 
     assert.throws(() => {
       writeContractStore(gen2, storeDir, {
         onFileWritten(written, total) {
-          if (written === Math.floor(total / 2)) throw new Error('simulated rebuild interruption')
+          if (written === Math.floor(total / 2)) throw new Error('simulated staging interruption')
         },
       })
-    }, /simulated rebuild interruption/)
+    }, /simulated staging interruption/)
 
-    assert.deepEqual(readdirSync(parent), ['contracts'])
+    assert.deepEqual(readdirSync(storeDir).sort(), ['current.json', gen1Pointer.generation])
+
+    assert.throws(() => {
+      writeContractStore(gen2, storeDir, {
+        beforePublish() {
+          throw new Error('simulated publish boundary interruption')
+        },
+      })
+    }, /simulated publish boundary interruption/)
+
+    assert.deepEqual(readdirSync(storeDir).sort(), ['current.json', gen1Pointer.generation])
+    assert.deepEqual(JSON.parse(readFileSync(join(storeDir, 'current.json'), 'utf8')), gen1Pointer)
 
     const freshReader = createContractStore<TestContract>(storeDir)
     for (const reader of [existingReader, freshReader]) {
@@ -83,15 +97,24 @@ test('interrupted contract store rebuild preserves the previous complete generat
     }
 
     writeContractStore(gen2, storeDir)
-    const postSwapReader = createContractStore<TestContract>(storeDir)
-    for (const expected of gen2) {
-      assert.deepEqual(postSwapReader.findContract(expected.method, expected.path, expected.release), expected)
-    }
-    assert.equal(postSwapReader.findContract('GET', '/legacy-only', 'legacy-8.2.7'), undefined)
-    assert.equal(postSwapReader.findContract('GET', '/cluster/status', 'published-current'), undefined)
-    assert.equal(postSwapReader.findContract('GET', '/version', 'unknown-release'), undefined)
+    const gen2Pointer = JSON.parse(readFileSync(join(storeDir, 'current.json'), 'utf8')) as { generation: string }
+    assert.notEqual(gen2Pointer.generation, gen1Pointer.generation)
+    assert.deepEqual(readdirSync(storeDir).sort(), ['current.json', gen2Pointer.generation])
 
-    unlinkSync(join(storeDir, 'published-current', routeFileName('GET', '/version')))
+    const postSwapReader = createContractStore<TestContract>(storeDir)
+    for (const reader of [existingReader, postSwapReader]) {
+      for (const expected of gen2) {
+        assert.deepEqual(reader.findContract(expected.method, expected.path, expected.release), expected)
+      }
+      assert.equal(reader.findContract('GET', '/legacy-only', 'legacy-8.2.7'), undefined)
+      assert.equal(reader.findContract('GET', '/cluster/status', 'published-current'), undefined)
+      assert.equal(reader.findContract('GET', '/version', 'unknown-release'), undefined)
+      assert.equal(reader.hasContract('GET', '/legacy-only', 'legacy-8.2.7'), false)
+      assert.equal(reader.listContracts('legacy-8.2.7').length, 3)
+      assert.equal(reader.listContracts('published-current').length, 3)
+    }
+
+    unlinkSync(join(storeDir, gen2Pointer.generation, 'published-current', routeFileName('GET', '/version')))
     const brokenReader = createContractStore<TestContract>(storeDir)
     assert.throws(() => brokenReader.findContract('GET', '/version', 'published-current'), /Contract store is incomplete/)
   } finally {
