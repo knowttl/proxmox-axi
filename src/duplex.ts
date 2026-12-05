@@ -109,10 +109,11 @@ async function exchange(peer: Socket, channel: Socket, limits: ReturnType<typeof
   const upload = (async () => {
     let pending = Buffer.alloc(0)
     for await (const chunk of channel.iterator({ destroyOnReturn: false })) {
+      if (closed) return
       activity()
       pending = Buffer.concat([pending, Buffer.from(chunk)])
       if (pending.length > limits.frameBytes + 65540) throw failed('Input frame exceeds its quota.')
-      while (pending.length >= 4) {
+      while (!closed && pending.length >= 4) {
         const size = pending.readUInt32BE(0)
         if (size > limits.frameBytes) throw failed('Input frame exceeds its quota.')
         if (pending.length < size + 4) break
@@ -124,9 +125,10 @@ async function exchange(peer: Socket, channel: Socket, limits: ReturnType<typeof
         pending = pending.subarray(size + 4)
       }
     }
+    if (closed) return
     if (pending.length) throw failed('Incomplete input frame.')
     inputClosed = true
-    if (!closed) await write(peer, frame(8, Buffer.from([3, 232])))
+    await write(peer, frame(8, Buffer.from([3, 232])))
   })()
   upload.catch(error => peer.destroy(error instanceof Error ? error : failed('Input failed.')))
   try {

@@ -137,7 +137,13 @@ export async function exerciseStreamJourney(options: Journey) {
         const payload = Buffer.from(pending.subarray(offset + 4, offset + 4 + length))
         for (let index = 0; index < payload.length; index++) payload[index] = payload[index]! ^ mask[index % 4]!
         pending = pending.subarray(offset + 4 + length)
-        if (opcode === 8) { socket.end(Buffer.from([0x88, 2, 3, 232])); return }
+        if (opcode === 8) {
+          if (mode === 'peer-close-during-input') {
+            assert.deepEqual(payload, Buffer.from([3, 232]))
+            socket.end()
+          } else socket.end(Buffer.from([0x88, 2, 3, 232]))
+          return
+        }
         if (mode === 'slow-peer' || mode === 'stalled-peer' || mode === 'lifetime-peer') continue
         assert.equal(opcode, 2)
         // Independent peer fragments one message across a binary and continuation frame.
@@ -195,6 +201,11 @@ export async function exerciseStreamJourney(options: Journey) {
       const drive = async (peer: Socket, handshakeBytes: number) => {
         const peerPort = peer.remotePort
         if (!await waitForBytes(peerPort, handshakeBytes)) return
+        if (mode === 'peer-close-during-input' && input) {
+          stream.write(input)
+          if (await waitForBytes(undefined, input.length)) peer.write(Buffer.from([0x88, 2, 3, 232]))
+          return
+        }
         const target = input ? stream : peer
         const port = input ? undefined : peerPort
         const size = mode === 'lifetime-peer' ? 125 : 6
@@ -345,6 +356,20 @@ export async function exerciseStreamJourney(options: Journey) {
       if (!options.hosted && setup === consolePath) {
         const limits = { PROXMOX_AXI_DUPLEX_IDLE_MS: '1000' }
         const framed = Buffer.concat([prefix, payload])
+        const partial = framed.subarray(0, 5)
+        const closing = await run('peer-close-during-input-preview', [...args, '--preview'], 0)
+        mode = 'peer-close-during-input'
+        const closed = await run('peer-close-during-input', [...args, '--confirm', String(closing.output.confirmation)], 0, partial, {}, true)
+        assert.equal(closed.output.status, 'success')
+        assert.equal((closed.output.transfer as { status: string }).status, 'complete')
+        assert.equal((closed.output.transfer as { sent: number }).sent, 0)
+        await peerClosed
+        mode = 'success'
+        const truncating = await run('caller-truncated-input-preview', [...args, '--preview'], 0)
+        const truncated = await run('caller-truncated-input', [...args, '--confirm', String(truncating.output.confirmation)], 1, partial)
+        assert.equal((truncated.output.error as { code: string }).code, 'WRITE_UNCERTAIN')
+        assert.match((truncated.output.error as { message: string }).message, /DUPLEX_FAILED: Incomplete input frame\.$/)
+        await peerClosed
         for (const progressing of ['slow-caller', 'slow-peer']) {
           const preview = await run(`#25-${progressing}-preview`, [...args, '--preview'], 0, undefined, limits)
           mode = progressing
