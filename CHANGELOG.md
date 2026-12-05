@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.5](https://github.com/knowttl/proxmox-axi/compare/proxmox-axi-v0.1.4...proxmox-axi-v0.1.5) (2026-12-05)
+
+
+### Bug Fixes
+
+* confirm normal peer close during caller input ([#91](https://github.com/knowttl/proxmox-axi/issues/91)) ([748dbd8](https://github.com/knowttl/proxmox-axi/commit/748dbd8aa1aaf1a3cd78b2baced4a5bcae699937))
+* run acceptance checks when unshare is blocked ([#82](https://github.com/knowttl/proxmox-axi/issues/82)) ([70112a5](https://github.com/knowttl/proxmox-axi/commit/70112a55d7ac42596c115f270c5967f643f11c65))
+
+
+### Performance Improvements
+
+* plain per-route contract files and standalone profile validator ([#90](https://github.com/knowttl/proxmox-axi/issues/90)) ([ccfdc65](https://github.com/knowttl/proxmox-axi/commit/ccfdc6513b46cb8424b43581b6593302727f1ae8))
+
 ## [0.1.4](https://github.com/knowttl/proxmox-axi/compare/proxmox-axi-v0.1.3...proxmox-axi-v0.1.4) (2026-11-18)
 
 
