@@ -49,7 +49,7 @@ Per-spawn CLI latency vs `main` `8cda488` on a 24-CPU WSL2 host (20 iterations, 
 - `get /version`: 132.2 ms median (132.1 ms mean, 122.8 ms min; load 0.43 -> 0.47) -> 45.3 ms median (44.8 ms mean, 40.5 ms min; load 4.73 -> 4.73)
 - invalid route (`get /unknown-new-route`): 123.5 ms median (124.0 ms mean, 119.7 ms min; load 0.43 -> 0.47) -> 40.1 ms median (40.3 ms mean, 37.3 ms min; load 4.73 -> 4.73)
 
-Measured full `pnpm test:selective` (`pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`) on the same 24-CPU WSL2 host (Node v24.14.0):
+Measured full `pnpm test:selective` (`pnpm install --offline --frozen-lockfile && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`) on the same 24-CPU WSL2 host (Node v24.14.0):
 
 | Command | Exit code | Wall clock | Concurrent phase | Serial wall-clock phase | 1-min load (start -> end) |
 |---|---|---|---|---|---|

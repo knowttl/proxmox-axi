@@ -669,7 +669,7 @@ The unshare path requires iproute2 and OpenSSL; the Docker path requires an x64 
 If the isolation image is missing, Docker needs network access to fetch the Ubuntu base image and packages, Node, and pnpm during the build.
 When Linux setup reaches tier selection and neither tier is available, the public acceptance check fails with `Loopback-only network namespace unavailable:` followed by the reason.
 The matching `pnpm test` scenarios report that reason as a skip unless `PROXMOX_AXI_TEST_REQUIRE_NETNS=1` is set.
-The no-mistakes test step sets that variable to require isolation.
+The maintainer's merge gate runs `pnpm test:selective` and an independent review before merge; the script sets that variable to require isolation.
 Package installation runs offline; see [Tests](#tests) for the required cached dependencies.
 
 ```sh
