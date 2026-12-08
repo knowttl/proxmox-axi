@@ -35,3 +35,13 @@ test('the retired gate is not described and its config is absent', () => {
     offending.push('.no-mistakes.yaml')
   assert.deepEqual(offending, [], `retired gate still referenced at: ${offending.join(', ')}`)
 })
+
+test('the README names the merge gate command and the independent review', () => {
+  const readme = readFileSync(join(root, 'README.md'), 'utf8')
+  assert.match(readme, /merge gate runs `pnpm test:selective` and an independent review/)
+})
+
+test('the selective check installs dependencies offline before building', () => {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+  assert.ok(manifest.scripts['test:selective'].startsWith('pnpm install --offline --frozen-lockfile && pnpm build'))
+})
