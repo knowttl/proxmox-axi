@@ -5,7 +5,7 @@ import { join, relative } from 'node:path'
 import test from 'node:test'
 
 const root = join(import.meta.dirname, '..')
-const gateName = /(?<![.\w/-])no-mistakes(?![\w-])/i
+const gateName = /(?<![\w/-])no-mistakes(?![\w-])/i
 const rootFiles = ['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'README.md']
 
 function markdownUnder(base: string, directory: string): string[] {
@@ -16,7 +16,7 @@ function markdownUnder(base: string, directory: string): string[] {
       if (relative(base, path) !== join('docs', 'design'))
         found.push(...markdownUnder(base, path))
     }
-    else if (entry.name.endsWith(".md") && !/^CHANGELOG/i.test(entry.name)) {
+    else if (/\.(md|markdown)$/i.test(entry.name) && !/^CHANGELOG(\.[^.]+)?$/i.test(entry.name)) {
       found.push(path)
     }
   }
