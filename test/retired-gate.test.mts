@@ -71,7 +71,7 @@ test('the README names the merge gate command and the independent review', () =>
   assert.match(readme, /merge gate runs `pnpm test:selective` and an independent review/)
 })
 
-test('the selective check installs dependencies offline before building', () => {
+test('the selective check installs offline and checks generated files before building', () => {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
-  assert.ok((manifest.scripts['test:selective'] ?? '').startsWith('pnpm install --offline --frozen-lockfile && pnpm build'))
+  assert.ok((manifest.scripts['test:selective'] ?? '').startsWith('pnpm install --offline --frozen-lockfile && node scripts/generate.ts --check && pnpm build'))
 })
