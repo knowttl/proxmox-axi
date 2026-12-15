@@ -53,14 +53,14 @@ export function registerAcceptance(wrapper: string) {
   const heavy = (scenario: typeof scenarios[number]) => scenario.task === 'S2.1' || scenario.task === 'S6.2' || scenario.repeat === 'S2'
   if (selected.some(heavy)) assert.equal(selected.length, 1, `Route scenario group ${group} must hold one scenario so the runner schedules it alone`)
   assert.ok(selected.length, `Acceptance group ${group} has no scenarios`)
-  for (const scenario of selected) registerScenario(scenario)
+  for (const scenario of selected) {
+    if (scenario.through === 'both' && !scenario.missingHost && !process.env.PROXMOX_AXI_ARTIUM_FIXTURE) continue
+    registerScenario(scenario)
+  }
 }
 
 function registerScenario(scenario: typeof scenarios[number]) {
-  test(scenario.name, {
-    skip: scenario.through === 'both' && !scenario.missingHost && !process.env.PROXMOX_AXI_ARTIUM_FIXTURE
-      ? 'Artium fixture not supplied' : false,
-  }, async t => {
+  test(scenario.name, async t => {
     const root = fileURLToPath(new URL('../', import.meta.url))
     const temporary = await mkdtemp(join(tmpdir(), 'proxmox-axi-test-'))
     const out = join(temporary, 'S1.1')

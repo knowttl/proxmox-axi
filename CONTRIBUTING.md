@@ -35,7 +35,9 @@ Cases that need real time to expire without traffic can run concurrently with ge
 
 ### Local check timing
 
-The local check is `pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false && pnpm build && pnpm lint && PROXMOX_AXI_TEST_REQUIRE_NETNS=1 pnpm test`, run as `nice -n 5 timeout 20m sh -c "<command>"`.
+Run `pnpm test:selective` with a populated offline store to check generated files before building and require network isolation.
+Both test phases reject skipped, todo and focused tests in this mode.
+The 24 external Artium tests register only when [the fixture is configured](README.md#tests).
 `pnpm test` must finish under 5 minutes (300 s) at typical load.
 
 #### Per-route contract files, standalone profile validator, and `firewall-rules` release concurrency

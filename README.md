@@ -609,7 +609,7 @@ Current-package S6 `--through both` hosted journeys are deferred to that fold, w
 These gates validate the infrastructure and currently admitted capabilities.
 They do not certify full release completeness: unreviewed operations remain uncallable, and their expected refusals do not prove runtime support.
 Native Windows, live commissioning and the Artium fold remain pending.
-Artium journeys are opt-in through the existing fixture environment variables and `--through both`; configured tests explicitly skip them when no fixture is supplied.
+Artium journeys require the fixture environment variables and `--through both`.
 
 Use Node 24.14.0 (pinned in `.node-version`; the supported minimum is 24.11.0) and pnpm 10.22.0.
 The lockfile pins every transitive dependency and its integrity, and the `fast-uri` override pins 3.1.8.
@@ -645,7 +645,8 @@ Acceptance setup may require a [Docker image build](#acceptance-checks) with net
 The package-contract test packs and installs the tarball offline, checks its file list and CLI bin entry, runs `--help` and `--version`, and imports the modules and JSON artifacts consumed by Artium.
 It also runs the package admission and coexistence checks described above and, on Linux, the native configuration and journal journeys.
 It requires npm, pnpm and tar, with both the owned package's and sealed baseline's production dependencies already available in the local pnpm store.
-Hosted tests are opt-in and skip with `Artium fixture not supplied` unless an externally prepared, pinned local fixture is selected:
+The default offline suite excludes 24 hosted tests.
+Set `PROXMOX_AXI_ARTIUM_FIXTURE` to register them and supply the matching manifest for the hosted journeys.
 
 ```sh
 export PROXMOX_AXI_ARTIUM_FIXTURE=/absolute/path/to/prepared/artium
@@ -669,7 +670,8 @@ The unshare path requires iproute2 and OpenSSL; the Docker path requires an x64 
 If the isolation image is missing, Docker needs network access to fetch the Ubuntu base image and packages, Node, and pnpm during the build.
 When Linux setup reaches tier selection and neither tier is available, the public acceptance check fails with `Loopback-only network namespace unavailable:` followed by the reason.
 The matching `pnpm test` scenarios report that reason as a skip unless `PROXMOX_AXI_TEST_REQUIRE_NETNS=1` is set.
-The maintainer's merge gate runs `pnpm test:selective` and an independent review before merge; the script sets that variable to require isolation.
+The maintainer's merge gate runs `pnpm test:selective` and an independent review before merge.
+The script checks generated files before building, requires network isolation and fails on skipped, todo or focused tests.
 Package installation runs offline; see [Tests](#tests) for the required cached dependencies.
 
 ```sh

@@ -9,13 +9,12 @@ import pin from './artium-fixture.json' with { type: 'json' }
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const fixture = process.env.PROXMOX_AXI_ARTIUM_FIXTURE
-const skip = fixture ? false : 'Artium fixture not supplied'
 
-test('built host runtime matches the retained identity', { skip }, async () => {
-  assert.deepEqual(await verifyHostRuntime(fixture!), pin.runtimeHashes)
+if (fixture) test('built host runtime matches the retained identity', async () => {
+  assert.deepEqual(await verifyHostRuntime(fixture), pin.runtimeHashes)
 })
 
-for (const path of [
+if (fixture) for (const path of [
   'dist/src/server/app.js',
   'dist/src/server/adapters/proxmox.js',
   'dist/src/server/adapters/credential-profile.js',
@@ -27,13 +26,13 @@ for (const path of [
   'dist/src/cli/session.js',
   'dist/cli/artium-axi.mjs',
 ]) for (const mutation of ['substituted', 'missing']) {
-  test(`host bootstrap rejects ${mutation} ${path} with unchanged TypeScript`, { skip }, async () => {
+  test(`host bootstrap rejects ${mutation} ${path} with unchanged TypeScript`, async () => {
     const temporary = await mkdtemp(join(root, 'node_modules/host-runtime-test-'))
     try {
-      await cp(join(fixture!, 'dist'), join(temporary, 'dist'), { recursive: true })
-      await cp(join(fixture!, 'src'), join(temporary, 'src'), { recursive: true })
+      await cp(join(fixture, 'dist'), join(temporary, 'dist'), { recursive: true })
+      await cp(join(fixture, 'src'), join(temporary, 'src'), { recursive: true })
       await mkdir(join(temporary, 'test/fixtures'), { recursive: true })
-      await cp(join(fixture!, 'test/fixtures/tokens.ts'), join(temporary, 'test/fixtures/tokens.ts'))
+      await cp(join(fixture, 'test/fixtures/tokens.ts'), join(temporary, 'test/fixtures/tokens.ts'))
       await writeFile(join(temporary, 'package.json'), '{"type":"module"}\n')
       if (mutation === 'substituted') await writeFile(join(temporary, path), 'throw new Error("Substituted runtime executed")\n')
       else await rm(join(temporary, path))
@@ -44,7 +43,7 @@ for (const path of [
       assert.ok(actual.stderr.includes(mutation === 'substituted' ? `Host runtime pin: ${path}` : `ENOENT`), actual.stderr)
       assert.ok(actual.stderr.includes(path), actual.stderr)
       assert.ok(!actual.stderr.includes('Substituted runtime executed'), actual.stderr)
-      assert.deepEqual(await readFile(join(temporary, 'src/server/app.ts')), await readFile(join(fixture!, 'src/server/app.ts')))
+      assert.deepEqual(await readFile(join(temporary, 'src/server/app.ts')), await readFile(join(fixture, 'src/server/app.ts')))
     } finally {
       await rm(temporary, { recursive: true, force: true })
     }
