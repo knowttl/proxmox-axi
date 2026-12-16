@@ -43,7 +43,7 @@ test('Corepack runs the pinned pnpm in a scratch folder that has no repository m
     if (metadata) {
       response.end(JSON.stringify({ dist: { tarball: `https://registry.npmjs.org/pnpm/-/pnpm-${metadata[1]}.tgz` } }))
     } else if (tarball) {
-      pnpmStubTarball(workdir, tarball[1]).then(body => response.end(body), (error: unknown) => { response.statusCode = 500, response.end(String(error)) })
+      pnpmStubTarball(workdir, tarball[1] as string).then(body => response.end(body), (error: unknown) => { response.statusCode = 500; response.end(String(error)) })
     } else {
       response.statusCode = 404
       response.end()
