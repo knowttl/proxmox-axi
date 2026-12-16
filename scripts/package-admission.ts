@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
+import { scratchConsumerManifest, type PinnedManifestSource } from './scratch-consumer.ts'
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const execute = promisify(execFile)
@@ -29,7 +30,7 @@ export async function verifyPackageAdmission(root: string, installed: string, ar
   }
   // pnpm normalizes the manifest and removes development-only packaging fields.
   const manifest = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8')) as Record<string, unknown>
-  const source = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as Record<string, unknown>
+  const source = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as Record<string, unknown> & PinnedManifestSource
   for (const field of ['name', 'version', 'type', 'bin', 'dependencies', 'engines']) assert.deepEqual(manifest[field], source[field], `Installed runtime metadata: ${field}`)
   const profile = await readFile(join(installed, 'axi-credential.schema.json'))
   assert.deepEqual(JSON.parse(profile.toString()), JSON.parse(await readFile(join(installed, 'dist/profile-schema.json'), 'utf8')))
@@ -53,8 +54,8 @@ export async function verifyPackageAdmission(root: string, installed: string, ar
     !key.startsWith('PROXMOX_AXI_') && key !== 'NODE_OPTIONS' && key !== 'NODE_PATH'))
   for (const [directory, tarball] of [[consumer, baselineArchive], [ownedConsumer, archive]] as const) {
     await mkdir(directory)
-    await writeFile(join(directory, 'package.json'), JSON.stringify({ private: true,
-      dependencies: { '@knowttl/proxmox-axi': `file:${tarball}` }, pnpm: source.pnpm }))
+    await writeFile(join(directory, 'package.json'), scratchConsumerManifest(
+      source, { '@knowttl/proxmox-axi': `file:${tarball}` }))
     await execute('pnpm', ['install', '--offline', '--prod', '--ignore-scripts'], { cwd: directory, env, timeout: 15000 })
   }
   const baselineInstalled = join(consumer, 'node_modules/@knowttl/proxmox-axi')
