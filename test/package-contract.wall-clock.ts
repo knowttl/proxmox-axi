@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 import test from 'node:test'
 import { verifyPackageAdmission } from '../scripts/package-admission.js'
 import { exerciseNativeJourney } from '../scripts/native-journey.js'
+import { scratchConsumerManifest } from '../scripts/scratch-consumer.js'
 
 const execute = promisify(execFile)
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -24,7 +25,7 @@ const data = ['artium-invocations.json', 'write-policy.json', 'axi-credential.sc
 test('packed package installs offline and exposes the CLI and admission contracts', { timeout: 120000 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), 'proxmox-package-'))
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
-    name: string, version: string, bin: Record<string, string>, pnpm: { overrides: Record<string, string> }
+    name: string, version: string, bin: Record<string, string>, packageManager: string, pnpm: { overrides: Record<string, string> }
   }
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !key.startsWith('PROXMOX_AXI_') && key !== 'NODE_OPTIONS' && key !== 'NODE_PATH'))
@@ -51,8 +52,8 @@ test('packed package installs offline and exposes the CLI and admission contract
         path === 'docs/s5-contract.md' || path === 'skills/proxmox-axi/SKILL.md' || /^skills\/proxmox-axi\/references\/[a-z-]+\.md$/.test(path) || /^dist\/[a-z][a-z-]*(?:\.js|\.d\.ts|\.json)$/.test(path) || /^dist\/contracts\/[a-z0-9.-]+\/(?:routes|[0-9a-f]{32})\.json$/.test(path), `unexpected published file: ${path}`)
       assert.doesNotMatch(path, /(?:^|\/)(?:test|tests|node_modules|src)(?:\/|$)|\.map$|\.test\./)
     }
-    await writeFile(join(scratch, 'package.json'), JSON.stringify({ private: true, type: 'module',
-      dependencies: { [manifest.name]: `file:${tarball}` }, pnpm: manifest.pnpm }))
+    await writeFile(join(scratch, 'package.json'), scratchConsumerManifest(manifest,
+      { [manifest.name]: `file:${tarball}` }, { type: 'module' }))
     await run('pnpm', ['install', '--offline', '--prod', '--ignore-scripts', '--lockfile=false'])
     const installed = join(scratch, 'node_modules', manifest.name)
     // Folder-only skill installation must not depend on package-root docs.

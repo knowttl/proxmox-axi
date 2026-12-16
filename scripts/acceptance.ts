@@ -22,6 +22,7 @@ import { exerciseSecretJourney } from './secret-journey.ts'
 import { exerciseStreamJourney } from './stream-journey.ts'
 import { exerciseNativeJourney } from './native-journey.ts'
 import { verifyPackageAdmission } from './package-admission.ts'
+import { scratchConsumerManifest } from './scratch-consumer.ts'
 import { assertRequestDeadline } from './request-deadline.ts'
 import { isolatedNode } from './netns.ts'
 
@@ -257,8 +258,7 @@ async function preparePackage(values: Selection, out: string, scratch: string) {
   } else await checked('pnpm', ['--config.ignore-scripts=true', 'pack', '--pack-destination', out])
   const consumer = join(scratch, 'consumer')
   await mkdir(consumer)
-  await save(join(consumer, 'package.json'), { private: true, packageManager: pkg.packageManager,
-    dependencies: { [pkg.name]: `file:${archive}` }, pnpm: pkg.pnpm })
+  await writeFile(join(consumer, 'package.json'), scratchConsumerManifest(pkg, { [pkg.name]: `file:${archive}` }))
   await checked('pnpm', ['install', '--offline', '--ignore-scripts'], { cwd: consumer })
   const installed = await realpath(join(consumer, 'node_modules', pkg.name))
   const executable = join(installed, 'bin/proxmox-axi.mjs')
