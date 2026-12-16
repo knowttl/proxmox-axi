@@ -24,7 +24,8 @@ test('Corepack runs the pinned pnpm in a scratch folder that has no repository m
   const scratch = await mkdtemp(join(tmpdir(), 'proxmox-pin-'))
   try {
     await writeFile(join(scratch, 'package.json'), scratchConsumerManifest(source, {}))
-    const env = { ...process.env, COREPACK_ENABLE_STRICT: '1', COREPACK_ENABLE_AUTO_PIN: '0' }
+    const corepackHome = await mkdtemp(join(tmpdir(), 'proxmox-corepack-'))
+    const env = { ...process.env, COREPACK_HOME: corepackHome, COREPACK_ENABLE_NETWORK: '0', COREPACK_ENABLE_STRICT: '1', COREPACK_ENABLE_AUTO_PIN: '0' }
     const result = await execute('corepack', ['pnpm', '--version'], { cwd: scratch, env, timeout: 60000 })
     assert.equal(result.stdout.trim(), source.packageManager.slice('pnpm@'.length))
   } finally { await rm(scratch, { recursive: true, force: true }) }
