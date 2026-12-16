@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFile, execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -20,13 +21,55 @@ test('scratch consumer manifest carries the repository pnpm pin and overrides', 
   assert.equal(manifest.type, 'module')
 })
 
+// A local registry stands in for npm so the test needs neither network nor a populated Corepack cache.
+// It serves a stub pnpm that prints the version Corepack asked for.
+async function pnpmStubTarball(workdir: string, version: string): Promise<Buffer> {
+  const stage = join(workdir, `stage-${version}`)
+  await mkdir(join(stage, 'package', 'bin'), { recursive: true })
+  await writeFile(join(stage, 'package', 'package.json'), JSON.stringify({ name: 'pnpm', version, bin: { pnpm: 'bin/pnpm.cjs' } }))
+  await writeFile(join(stage, 'package', 'bin', 'pnpm.cjs'), `console.log(${JSON.stringify(version)})\n`)
+  execFileSync('tar', ['czf', join(stage, 'pnpm.tgz'), '-C', stage, 'package'])
+  return readFile(join(stage, 'pnpm.tgz'))
+}
+
 test('Corepack runs the pinned pnpm in a scratch folder that has no repository manifest', async () => {
-  const scratch = await mkdtemp(join(tmpdir(), 'proxmox-pin-'))
+  const workdir = await mkdtemp(join(tmpdir(), 'proxmox-pin-'))
+  const requests: string[] = []
+  const registry = createServer((request, response) => {
+    const url = request.url ?? ''
+    requests.push(url)
+    const metadata = /^\/pnpm\/(\d+\.\d+\.\d+)$/.exec(url)
+    const tarball = /^\/pnpm\/-\/pnpm-(\d+\.\d+\.\d+)\.tgz$/.exec(url)
+    if (metadata) {
+      response.end(JSON.stringify({ dist: { tarball: `https://registry.npmjs.org/pnpm/-/pnpm-${metadata[1]}.tgz` } }))
+    } else if (tarball) {
+      pnpmStubTarball(workdir, tarball[1]).then(body => response.end(body), (error: unknown) => { response.statusCode = 500, response.end(String(error)) })
+    } else {
+      response.statusCode = 404
+      response.end()
+    }
+  })
+  await new Promise<void>(resolve => registry.listen(0, '127.0.0.1', resolve))
   try {
+    const scratch = join(workdir, 'scratch')
+    await mkdir(scratch)
     await writeFile(join(scratch, 'package.json'), scratchConsumerManifest(source, {}))
-    const corepackHome = await mkdtemp(join(tmpdir(), 'proxmox-corepack-'))
-    const env = { ...process.env, COREPACK_HOME: corepackHome, COREPACK_ENABLE_NETWORK: '0', COREPACK_ENABLE_STRICT: '1', COREPACK_ENABLE_AUTO_PIN: '0' }
+    const address = registry.address() as { port: number }
+    const env = {
+      ...process.env,
+      COREPACK_HOME: join(workdir, 'corepack-home'),
+      COREPACK_NPM_REGISTRY: `http://127.0.0.1:${address.port}`,
+      COREPACK_ENABLE_NETWORK: '1',
+      COREPACK_INTEGRITY_KEYS: '0',
+      COREPACK_ENABLE_STRICT: '1',
+      COREPACK_ENABLE_AUTO_PIN: '0'
+    }
     const result = await execute('corepack', ['pnpm', '--version'], { cwd: scratch, env, timeout: 60000 })
-    assert.equal(result.stdout.trim(), source.packageManager.slice('pnpm@'.length))
-  } finally { await rm(scratch, { recursive: true, force: true }) }
+    const pinned = source.packageManager.slice('pnpm@'.length)
+    assert.equal(result.stdout.trim(), pinned)
+    assert.deepEqual(requests, [`/pnpm/${pinned}`, `/pnpm/-/pnpm-${pinned}.tgz`])
+  } finally {
+    await new Promise(resolve => registry.close(resolve))
+    await rm(workdir, { recursive: true, force: true })
+  }
 })
