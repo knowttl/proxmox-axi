@@ -352,7 +352,7 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
     // Broad fixed validity prevents cross-process clock skew from making a new
     // synthetic certificate not-yet-valid. Production TLS validation is unchanged.
     await writeFile(join(scratch, 'certificate-index'), '')
-    await writeFile(join(scratch, 'certificate.cnf'), `[ca]\ndefault_ca = synthetic\n[synthetic]\ndatabase = ${join(scratch, 'certificate-index')}\nserial = ${join(scratch, 'certificate-serial')}\nnew_certs_dir = ${scratch}\nprivate_key = ${join(scratch, 'server.key')}\ncertificate = ${join(scratch, 'server.crt')}\ndefault_md = sha256\npolicy = subject\n[subject]\ncommonName = supplied\n[server]\nsubjectAltName = IP:127.0.0.1\nbasicConstraints = critical,CA:TRUE\n`)
+    await writeFile(join(scratch, 'certificate.cnf'), `[ca]\ndefault_ca = synthetic\n[synthetic]\ndatabase = ${join(scratch, 'certificate-index')}\nunique_subject = no\nserial = ${join(scratch, 'certificate-serial')}\nnew_certs_dir = ${scratch}\nprivate_key = ${join(scratch, 'server.key')}\ncertificate = ${join(scratch, 'server.crt')}\ndefault_md = sha256\npolicy = subject\n[subject]\ncommonName = supplied\n[server]\nsubjectAltName = IP:127.0.0.1\nbasicConstraints = critical,CA:TRUE\n`)
     await checked('openssl', ['req', '-new', '-key', join(scratch, 'server.key'), '-out', join(scratch, 'server.csr'), '-subj', '/CN=localhost'])
     await checked('openssl', ['ca', '-batch', '-notext', '-rand_serial', '-selfsign', '-config', join(scratch, 'certificate.cnf'),
       '-extensions', 'server', '-in', join(scratch, 'server.csr'), '-out', join(scratch, 'stable.crt'), '-startdate', '20200101000000Z', '-enddate', '20991231235959Z'])
@@ -572,10 +572,9 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       await runCase('CRED-20/valid', fileArgs, env, { exitCode: 0, requests: 1, version: true })
       await writeProfile({ auth: 'api-token', origin, tokenId, certificatePin: { origin, sha256: '0'.repeat(64) } })
       await runCase('CRED-20/changed', fileArgs, env, { exitCode: 1, requests: 0, error: 'CONNECTION_FAILED' })
-      await checked('openssl', ['req', '-new', '-key', join(scratch, 'server.key'), '-out', join(scratch, 'expired.csr'),
-        '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1'])
-      await checked('openssl', ['x509', '-req', '-in', join(scratch, 'expired.csr'), '-signkey', join(scratch, 'server.key'),
-        '-out', join(scratch, 'expired.crt'), '-days', '-1', '-copy_extensions', 'copy'])
+      // Only the validity dates differ from the certificate CRED-20/valid accepts.
+      await checked('openssl', ['ca', '-batch', '-notext', '-rand_serial', '-selfsign', '-config', join(scratch, 'certificate.cnf'),
+        '-extensions', 'server', '-in', join(scratch, 'server.csr'), '-out', join(scratch, 'expired.crt'), '-startdate', '20200101000000Z', '-enddate', '20200102000000Z'])
       const expired = await readFile(join(scratch, 'expired.crt'))
       server.setSecureContext({ key: await readFile(join(scratch, 'server.key')), cert: expired })
       const expiredPin = new X509Certificate(expired).fingerprint256.replaceAll(':', '').toLowerCase()
