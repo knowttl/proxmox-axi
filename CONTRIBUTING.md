@@ -36,6 +36,8 @@ Cases that need real time to expire without traffic can run concurrently with ge
 ### Local check timing
 
 Run `pnpm test:selective` with a populated offline store to check generated files before building and require network isolation.
+Before the tests start, `scripts/prepare-offline.ts` downloads any registry metadata or package that the offline consumer installs need and the pnpm cache or store lacks.
+The script stops the check if that preparation fails, and uses no network when everything is already cached.
 Both test phases reject skipped, todo and focused tests in this mode.
 The 24 external Artium tests register only when [the fixture is configured](README.md#tests).
 `pnpm test` must finish under 5 minutes (300 s) at typical load.

@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import test from 'node:test'
 import { verifyPackageAdmission } from '../scripts/package-admission.js'
 import { exerciseNativeJourney } from '../scripts/native-journey.js'
-import { scratchConsumerManifest } from '../scripts/scratch-consumer.js'
+import { checkoutStore, scratchConsumerManifest } from '../scripts/scratch-consumer.js'
 
 const execute = promisify(execFile)
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -54,7 +54,7 @@ test('packed package installs offline and exposes the CLI and admission contract
     }
     await writeFile(join(scratch, 'package.json'), scratchConsumerManifest(manifest,
       { [manifest.name]: `file:${tarball}` }, { type: 'module' }))
-    await run('pnpm', ['install', '--offline', '--prod', '--ignore-scripts', '--lockfile=false'])
+    await run('pnpm', ['install', '--offline', '--prod', '--ignore-scripts', '--lockfile=false', '--store-dir', await checkoutStore(root)])
     const installed = join(scratch, 'node_modules', manifest.name)
     // Folder-only skill installation must not depend on package-root docs.
     const skill = join(scratch, 'copied-skill')

@@ -644,7 +644,7 @@ See [Test execution](CONTRIBUTING.md#test-execution) for the concurrent and seri
 Acceptance setup may require a [Docker image build](#acceptance-checks) with network access.
 The package-contract test packs and installs the tarball offline, checks its file list and CLI bin entry, runs `--help` and `--version`, and imports the modules and JSON artifacts consumed by Artium.
 It also runs the package admission and coexistence checks described above and, on Linux, the native configuration and journal journeys.
-It requires npm, pnpm and tar, with both the owned package's and sealed baseline's production dependencies already available in the local pnpm store.
+It requires npm, pnpm and tar, with both the owned package's and sealed baseline's production dependencies already available in the local pnpm store and metadata cache.
 The default offline suite excludes 24 hosted tests.
 Set `PROXMOX_AXI_ARTIUM_FIXTURE` to register them and supply the matching manifest for the hosted journeys.
 
@@ -672,7 +672,8 @@ When Linux setup reaches tier selection and neither tier is available, the publi
 The matching `pnpm test` scenarios report that reason as a skip unless `PROXMOX_AXI_TEST_REQUIRE_NETNS=1` is set.
 The maintainer's merge gate runs `pnpm test:selective` and an independent review before merge.
 The script checks generated files before building, requires network isolation and fails on skipped, todo or focused tests.
-Package installation runs offline; see [Tests](#tests) for the required cached dependencies.
+It first fills any gaps in the pnpm store and metadata cache, which can need network access, and stops if it cannot.
+Consumer installs then run offline from the checkout's pnpm store; see [Tests](#tests) for the required cached dependencies.
 
 ```sh
 pnpm verify:acceptance -- --task S1.1 --pack /absolute/path/to/pack --out /absolute/new/run/S1.1 --network fake-only --through standalone
