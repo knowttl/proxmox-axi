@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
-import { scratchConsumerManifest, type PinnedManifestSource } from './scratch-consumer.ts'
+import { checkoutStore, scratchConsumerManifest, type PinnedManifestSource } from './scratch-consumer.ts'
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const execute = promisify(execFile)
@@ -52,11 +52,12 @@ export async function verifyPackageAdmission(root: string, installed: string, ar
   await writeFile(baselineArchive, baselineBytes)
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !key.startsWith('PROXMOX_AXI_') && key !== 'NODE_OPTIONS' && key !== 'NODE_PATH'))
+  const store = await checkoutStore(root)
   for (const [directory, tarball] of [[consumer, baselineArchive], [ownedConsumer, archive]] as const) {
     await mkdir(directory)
     await writeFile(join(directory, 'package.json'), scratchConsumerManifest(
       source, { '@knowttl/proxmox-axi': `file:${tarball}` }))
-    await execute('pnpm', ['install', '--offline', '--prod', '--ignore-scripts'], { cwd: directory, env, timeout: 15000 })
+    await execute('pnpm', ['install', '--offline', '--prod', '--ignore-scripts', '--store-dir', store], { cwd: directory, env, timeout: 15000 })
   }
   const baselineInstalled = join(consumer, 'node_modules/@knowttl/proxmox-axi')
   const baselineManifest = JSON.parse(await readFile(join(baselineInstalled, 'package.json'), 'utf8')) as {

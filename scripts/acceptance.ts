@@ -22,7 +22,7 @@ import { exerciseSecretJourney } from './secret-journey.ts'
 import { exerciseStreamJourney } from './stream-journey.ts'
 import { exerciseNativeJourney } from './native-journey.ts'
 import { verifyPackageAdmission } from './package-admission.ts'
-import { scratchConsumerManifest } from './scratch-consumer.ts'
+import { checkoutStore, scratchConsumerManifest } from './scratch-consumer.ts'
 import { assertRequestDeadline } from './request-deadline.ts'
 import { isolatedNode } from './netns.ts'
 
@@ -232,7 +232,7 @@ function includesRoutes(values: Selection) {
     (/^S[3456]\./.test(values['--task']) && ['S3', 'S4', 'S5', 'S6'].includes(values['--repeat-through']!))
 }
 
-async function preparePackage(values: Selection, out: string, scratch: string) {
+async function preparePackage(values: Selection, out: string, scratch: string, store: string) {
   const pkg = await json<PackageManifest>(join(root, 'package.json'))
   const archive = join(out, `knowttl-proxmox-axi-${pkg.version}.tgz`)
   let hostInput: HostInput | undefined
@@ -259,7 +259,7 @@ async function preparePackage(values: Selection, out: string, scratch: string) {
   const consumer = join(scratch, 'consumer')
   await mkdir(consumer)
   await writeFile(join(consumer, 'package.json'), scratchConsumerManifest(pkg, { [pkg.name]: `file:${archive}` }))
-  await checked('pnpm', ['install', '--offline', '--ignore-scripts'], { cwd: consumer })
+  await checked('pnpm', ['install', '--offline', '--ignore-scripts', '--store-dir', store], { cwd: consumer })
   const installed = await realpath(join(consumer, 'node_modules', pkg.name))
   const executable = join(installed, 'bin/proxmox-axi.mjs')
   return { pkg, archive, consumer, installed, executable, hostInput }
@@ -866,10 +866,10 @@ try {
     // Install dependencies before denying network access to the product journeys.
     await mkdir(values['--out'], { recursive: false, mode: 0o700 })
     scratch = await mkdtemp(join(values['--out'], '.private-'))
-    const prepared = await preparePackage(values, values['--out'], scratch)
+    const store = await checkoutStore(root)
+    const prepared = await preparePackage(values, values['--out'], scratch, store)
     await save(join(scratch, 'prepared.json'), prepared)
     const parentNamespace = await readlink('/proc/self/ns/net')
-    const store = await checked('pnpm', ['store', 'path'])
     const configuredCache = await checked('pnpm', ['config', 'get', 'cache-dir'])
     const cache = configuredCache === 'undefined' ? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'pnpm') : configuredCache
     const tier = isolatedNode([fileURLToPath(import.meta.url), ...process.argv.slice(2)], {

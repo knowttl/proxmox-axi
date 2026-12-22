@@ -73,3 +73,16 @@ test('Corepack runs the pinned pnpm in a scratch folder that has no repository m
     await rm(workdir, { recursive: true, force: true })
   }
 })
+
+test('offline preparation stops with a clear message when missing metadata cannot be fetched', async () => {
+  const workdir = await mkdtemp(join(tmpdir(), 'proxmox-prepare-test-'))
+  try {
+    // Port 1 on loopback refuses connections, so the empty cache cannot be filled.
+    const env = { ...process.env, npm_config_cache_dir: join(workdir, 'cache'), npm_config_registry: 'http://127.0.0.1:1/', npm_config_fetch_retries: '0' }
+    await assert.rejects(execute(process.execPath, [join(root, 'scripts/prepare-offline.ts')], { env, timeout: 60000 }),
+      (error: { code: number, stderr: string }) => error.code === 1 &&
+        error.stderr.includes('Could not prepare the pnpm store and metadata cache for the offline consumer installs'))
+  } finally {
+    await rm(workdir, { recursive: true, force: true })
+  }
+})
