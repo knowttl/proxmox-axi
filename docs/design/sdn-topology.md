@@ -1,6 +1,6 @@
 # Design: SDN zone, VNet and subnet changes and SDN apply
 
-Status: approved by the owner for phased implementation, for [issue 74](https://github.com/knowttl/proxmox-axi/issues/74), with the recommended option of D1 to D9.
+Status: approved by the owner for phased implementation, for [issue 74](https://github.com/knowttl/proxmox-axi/issues/74), with the recommended option of D1 to D8 and the owner's access decision D9.
 Every SDN write, rollback, lock and apply stays refused, including through batches, until the phase that admits it lands.
 
 ## Sources
@@ -14,7 +14,6 @@ Downloaded source was read as data and never executed.
 | `API/Zones.pm`, `API/Vnets.pm`, `API/Subnets.pm`, `API/Ips.pm`, `API/Controllers.pm`, `API/Fabrics.pm`, `API/Fabrics/*.pm`, `API/PrefixLists.pm`, `API/RouteMaps/*.pm` | [pve-network `src/PVE/API2/Network/SDN/`](https://github.com/proxmox/pve-network/tree/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/API2/Network/SDN) | `1dd2e3c` |
 | `SDN.pm` | [pve-network `src/PVE/Network/SDN.pm`](https://github.com/proxmox/pve-network/blob/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/Network/SDN.pm) | `1dd2e3c` |
 | `SubnetPlugin.pm`, `VnetPlugin.pm`, `Zones/Plugin.pm` | [pve-network `src/PVE/Network/SDN/`](https://github.com/proxmox/pve-network/tree/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/Network/SDN) | `1dd2e3c` |
-| `RPCEnvironment.pm`, `AccessControl.pm`, `API/User.pm` | [pve-access-control `src/PVE/`](https://github.com/proxmox/pve-access-control/tree/361cd9b/src/PVE) | `361cd9b` |
 | `Network.pm` | [pve-manager `PVE/API2/Network.pm`](https://github.com/proxmox/pve-manager/blob/700a5e0cdc420a54da34eb4327ac49802a472e4f/PVE/API2/Network.pm) | `700a5e0`, the README pin |
 | `pve-sdn-commit` | [pve-manager `bin/pve-sdn-commit`](https://github.com/proxmox/pve-manager/blob/700a5e0cdc420a54da34eb4327ac49802a472e4f/bin/pve-sdn-commit) | `700a5e0` |
 
@@ -31,11 +30,11 @@ Route lists, permissions and parameter sets below come from the vendored contrac
 | D2 | Zone types | `simple` and `vlan` only | EVPN, VXLAN, QinQ and Faucet bring controllers, FRR, peers and routing that can cut management paths, and each needs its own review. |
 | D3 | Serialization of SDN edits | Every edit, rollback and apply runs under the SDN global lock, taken by an explicit confirmed `lock` operation that refuses when anything is pending | No lock means any concurrent edit, including ones hidden from the caller, is applied too. The cost is a cluster-wide lock that blocks GUI edits, and a lost lock response that only a forced release can clear. |
 | D4 | Subnets and IPAM | Allow subnets only in zones with no IPAM or the built-in `pve` IPAM, and refuse DHCP and DNS settings | External IPAM plugins change an outside system at edit time, and rollback does not undo that. Refusing subnets entirely is the cheaper option. |
-| D5 | VNet delete and VNet zone or tag change | Allowed only for an [unfiltered identity](#unfiltered-identity), whose guest visibility is provable, as reasoned from source and not tested | Deleting a VNet or changing its zone or tag changes what guests on it reach at the next apply, and the provider does not check guest references. A proof for other identities would have to evaluate inherited pool roles and needs its own review. |
-| D6 | Apply | Build it last, as a separate destructive operation, gated on the lock, an [unfiltered identity](#unfiltered-identity), a dry-run of every node, an empty node network pending diff on every node and an empty FRR diff | Not building apply leaves activation to the GUI and removes the riskiest operation. |
+| D5 | VNet delete and VNet zone or tag change | Refused while any guest this account can see has a NIC on the VNet. This is a check on visible guests, not a proof, and the preview shows the [visibility limits](#visibility-limits) | Deleting a VNet or changing its zone or tag changes what guests on it reach at the next apply, and the provider does not check guest references. A hidden guest can still be affected. |
+| D6 | Apply | Build it last, as a separate destructive operation, gated on the lock, the journal check of the visible pending views, a dry-run of every node, an empty node network pending diff on every node and an empty FRR diff | Not building apply leaves activation to the GUI and removes the riskiest operation. |
 | D7 | Rollback and lock release | Admit rollback and token release as explicit confirmed operations, never automatic. Rollback and apply always send `release-lock` false. Refuse forced release | Upstream releases the lock after rollback or apply by default, which would make release implicit. Forced release can break another session's lock. |
 | D8 | Dependency on issue 71 | VLAN zones need the complete node network observation from issue 71 to check the bridge and management risk on each node | Without it, VLAN zone management risk is reported as `unknown` and VLAN zone apply is refused. |
-| D9 | Identity for apply | Apply, its preview and its final re-read of the pending views are allowed only for an [unfiltered identity](#unfiltered-identity). Every other caller is refused | A [forced release is not detected](#forced-release), so an edit made by someone else and hidden from a filtered caller could be applied unseen. Allowing other identities means trusting that nobody forced a release. |
+| D9 | Who may preview, edit, roll back and apply | Any account. Proxmox RBAC decides, and the tool keeps no list of allowed identities or privileges. Decided by the owner on 2026-12-23, because the tool is a proxy and respects Proxmox RBAC rather than reimplementing it | Limiting apply to `root@pam` would prove that no pending entry is hidden, but it duplicates access control in the tool. The owner accepts the [visibility limits](#visibility-limits) instead. |
 
 ## Supported routes and effects
 
@@ -104,10 +103,9 @@ The forced release is therefore not detected, and anyone can edit the pending co
 Only a new lock taken by someone else makes the old token fail.
 
 So the journal cannot prove that the pending set is exactly the tool's own edits.
-The apply preview and the confirmed apply each read all nine pending views, and refuse when they show anything the session's journaled edits do not explain.
-This proves the pending set only when no pending entry can be hidden from the reader, which is why D9 limits apply to an unfiltered identity.
-What remains is the short window between the final re-read and the apply PUT.
-The apply confirmation warning and the [concurrency limits](#concurrency-limits) both state it.
+The apply preview and the confirmed apply each read all nine pending views, and refuse when a pending entry the account can see is not explained by the session's journaled edits.
+A pending entry hidden from the account cannot be checked, and apply activates it too, as the [visibility limits](#visibility-limits) state.
+An edit made between the final re-read and the apply PUT is also applied.
 
 ### Session edits and uncertain records
 
@@ -137,33 +135,31 @@ Every pending view is permission-filtered, so absence from a list is never treat
 - Controllers, fabrics, fabric nodes, prefix lists and route-map entries drop entries in the same way (`API/Controllers.pm:197`, `API/Fabrics.pm:152`, `163-164`, `API/Fabrics/Fabric.pm:84`, `API/Fabrics/Node.pm:100-101`, `API/PrefixLists.pm:94-100`, `API/RouteMaps/RouteMapEntries.pm:88-90`).
   Fabric nodes are also dropped without `Sys.Audit` on the node.
 
-Every pending view result carries `visibility: unknown` unless the reader is an unfiltered identity.
+Every pending view result carries `visibility: unknown`, for every account.
 The dry-run is computed from the full configuration for one node, so it is not filtered.
 The native dependency checks run on the full configuration and stay authoritative, so a hidden VNet still blocks a zone delete.
 Their error text may name hidden objects and is delivered privately.
 The cluster node list for apply comes from the cluster status read, and apply is refused if any node's dry-run or network observation fails.
 
-### Unfiltered identity
+### Visibility limits
 
-D5, D6 and D9 use one rule.
-An identity is unfiltered when every permission check it makes returns the full `Administrator` privilege set on every path:
+The tool is a proxy and respects Proxmox RBAC, so any account may preview, edit, roll back and apply, and Proxmox decides each request.
+Proxmox hides objects this account cannot audit, so the tool's checks cover only what the account can see:
 
-- A `root@pam` user session qualifies, because `permissions` returns that set for `root@pam` before any ACL lookup (`RPCEnvironment.pm:139-142`).
-- A `root@pam` API token qualifies only when its token record reads `privsep` 0.
-  A token without privilege separation receives its owner's permissions unchanged (`RPCEnvironment.pm:150-161`), so it inherits the root bypass.
-  A token with privilege separation is evaluated through its own ACL entries (`RPCEnvironment.pm:167-175`, `19-120`), so it can be filtered like any other identity.
-- The tool reads the record through `GET /access/users/root@pam/token/{tokenid}`.
-  A token is not its own user for the `self` check (`RPCEnvironment.pm:527-531`), so only an identity with `User.Modify` can read it (`API/User.pm:727-729`).
-  A token without privilege separation has that through root, and a privilege-separated token usually does not.
-  An unreadable record, a `privsep` other than 0, and every other identity are refused.
+- Apply activates all pending SDN changes in the cluster, including changes hidden from this account.
+- A forced lock release is not detected, so a change made by someone else in that window may be applied.
+- The guest reference check for D5 reads the guests this account can see, which needs `VM.Audit` on `/vms/<vmid>` for QEMU and LXC guests alike.
+  A hidden guest that uses the VNet is not found and may lose connectivity.
 
-Guest visibility for D5 follows from the same rule.
-Guest network settings require `VM.Audit` on `/vms/<vmid>` for QEMU and LXC guests alike.
-For any filtered caller, a guest can be hidden by a `NoAccess` role that its pool inherits from `/` or `/pool` (`RPCEnvironment.pm:44-72`, `AccessControl.pm:1833-1893`).
-That role leaves no entry on the pool's own path, and the caller's own permission reads cannot tell it from having no role.
-With an unfiltered identity, every guest config is read, and any NIC naming the VNet blocks the change.
-The identity check is repeated immediately before each transmission, and an administrator could still change the token's `privsep` between that check and the request.
-This is reasoned from source and not yet tested.
+The previews and confirmations of apply, VNet delete and VNet zone or tag change show this same text for every account.
+The owner accepts this risk.
+
+### Permission refusals
+
+A 403 from Proxmox ends the operation as a failure without a retry.
+The error names the privilege and path that the vendored contract documents for that route, for example `SDN.Allocate` on `/sdn` for apply.
+When a gate needs a read that Proxmox denies, such as a node dry-run, a node network read or a guest config read, the preview is refused and names that read and the privilege it needs.
+A denied read is never treated as empty.
 
 ### Management connectivity risk
 
@@ -183,7 +179,8 @@ A preview binds the profile, release, operation, target IDs, normalized inputs, 
 An apply preview also binds every node's dry-run output and empty network pending diff.
 The tool repeats every bound read immediately before transmission and refuses on any change.
 Deletes, rollback and apply require explicit destructive confirmation warnings.
-The apply warning states that an edit made after the final re-read and before the request would be applied too.
+The apply, VNet delete and VNet zone or tag change previews and confirmations carry the [visibility limits](#visibility-limits) text.
+The apply warning also states that an edit made after the final re-read and before the request would be applied too.
 A confirmation is consumed when the request is transmitted.
 
 ### Changes to the existing write path
@@ -200,8 +197,10 @@ These follow from `src/writes.ts`, `src/private-results.ts` and `src/journal.ts`
   Giving every SDN operation `stateBinding: { kind: 'sdn' }` keeps them out of batches and checks the private channel before any request.
 - There is no preparation or re-check hook beyond the direct `prepareRules` and `verifyRules` calls for `firewall-rules`.
   SDN adds a sibling module with `prepareSdn` and `verifySdn`, called beside them and selected by `stateBinding.kind`.
-  It runs the identity gate, the bound reads and the session check.
+  It runs the bound reads and the session check.
   A general hook registry is not worth it for two callers.
+- A 403 is already recorded as failed and not retried, but its error names only the privilege from the provider message.
+  For SDN routes it also names the privilege and path the vendored contract documents for the route.
 - A private result frame holds at most 65,536 bytes, and a provider response is limited to 65,536 bytes before that.
   Each pending view and each node's dry-run is delivered in its own frame with its own binding, never combined.
   A response or frame over the limit is refused with `OUTPUT_LIMIT` before anything is delivered, and nothing is truncated or split.
@@ -218,7 +217,7 @@ Object IDs stay public metadata, under the existing protected-result rules.
 
 - The SDN lock serializes SDN edits, rollbacks and applies, but not node network edits or IPAM changes made through the VNet IP routes or by guests.
 - Any caller with `SDN.Allocate` on `/sdn` can force a release (`API/SDN.pm:204-205`), and the tool cannot detect it (see [Forced release](#forced-release)).
-  Apply re-reads every pending view as an unfiltered identity, but an edit made between that final re-read and the apply request is applied too.
+  Apply re-reads every pending view the account can see, but a hidden change, and an edit made between that final re-read and the apply request, are applied too.
 - Each node's pending network diff is checked at one time, and a node network edit can stage `interfaces.new` after the check and before the reload.
 - A reboot of any node runs `pve-sdn-commit`, which commits pending SDN configuration without taking the lock (`pve-sdn-commit:99-122`).
   Staged edits are therefore not inert, and the edit confirmation warning must say so.
@@ -245,8 +244,10 @@ Each operation has independent valid and invalid cases:
 - Valid: lock, create, update and delete for each in-scope object, rollback, token release and apply, each with preview and confirmation.
   Rollback and apply send `release-lock` false and report that the lock is still held.
 - Invalid before any request: `legacy-8.2.7`, out-of-scope zone types and inputs, a literal `lock-token` instead of a SecretRef, any caller-supplied `digest`, `release-lock` true, an operation without a held token, forced release, and batch children.
-- Invalid at preview: pending changes at lock time, guest references for a VNet delete or zone or tag change, a VNet delete or zone or tag change from a filtered identity, and stale bound reads.
-- Invalid at apply preview: a filtered identity, including a privilege-separated `root@pam` token and an unreadable token record, a pending entry no journaled edit explains, an unexplained uncertain edit, a node with a staged network diff, a non-empty FRR diff, a missing node dry-run, an unknown VLAN zone bridge, and a pending view or dry-run over the frame limit.
+- Invalid at preview: pending changes at lock time, a visible guest referencing the VNet for a VNet delete or zone or tag change, a gate read that Proxmox denies, and stale bound reads.
+- Invalid at apply preview: a visible pending entry no journaled edit explains, an unexplained uncertain edit, a node with a staged network diff, a non-empty FRR diff, a missing node dry-run, an unknown VLAN zone bridge, and a pending view or dry-run over the frame limit.
+- A 403 on each operation, reported with the route's documented privilege and no retry.
+- The visibility limits text in every apply, VNet delete and zone or tag change preview and confirmation, identical for different accounts.
 - Lost-response cases for every row of the uncertainty table, each showing no retry.
 - Fake payloads come from the vendored schemas, and a new check must fail on a seeded mistake and pass on clean code.
 
@@ -259,10 +260,10 @@ Each phase is a separate reviewed pull request, and nothing is enabled before it
 | A | Private reads of the nine pending views and the per-node dry-run, `published-current` only | `src/operation-policy.json`, `src/reads.ts`, the private result frame check and a guide | Read cases pass, outputs stay private, and oversized results are refused |
 | B1 | Lock and token release with the token as a protected result, the lock result handling and the journal session listing | `scripts/write-policy.ts`, `src/writes.ts`, `src/private-results.ts`, `src/journal.ts` | Lock and lost-lock cases pass |
 | B2 | Zone create, update and delete for `simple` and `vlan` | write policy, input patterns, the SDN preparation module | Zone valid and invalid cases pass |
-| B3 | VNet create, update and delete, with the guest reference gate for delete and for zone or tag changes | write policy, guest reads, the identity gate | VNet cases pass, including the guest reference and identity refusals |
+| B3 | VNet create, update and delete, with the visible guest reference gate for delete and for zone or tag changes | write policy, guest reads | VNet cases pass, including the guest reference refusal and the visibility limits text |
 | B4 | Subnet create, update and delete with the IPAM gate | write policy | Subnet cases pass, including the IPAM refusal |
 | B5 | Explicit rollback | write policy | Rollback cases pass |
-| C | Apply preview and confirmed apply | write policy, the identity gate, the session check, the issue 71 observation | Apply cases pass across all gates. Needs issue 71's observation first |
+| C | Apply preview and confirmed apply | write policy, the session check, the issue 71 observation | Apply cases pass across all gates. Needs issue 71's observation first |
 | D | README and skill guide updates | documentation | Guides match the admitted behaviour |
 
 ## Not verified
@@ -273,5 +274,4 @@ Each phase is a separate reviewed pull request, and nothing is enabled before it
 - The contents of `interfaces.d/sdn` that `simple` and `vlan` zones generate, and how a VLAN zone attaches to a non-VLAN-aware bridge.
   The zone plugins were not reviewed.
 - How the built-in `pve` IPAM stores data, and whether an IPAM change can fail partway.
-- The unfiltered identity claims, for a `root@pam` session and a `root@pam` token without privilege separation, against a running system.
-- A guest visibility proof for filtered identities, which would need its own design and review.
+- Which objects a given account's views hide on a running system.
