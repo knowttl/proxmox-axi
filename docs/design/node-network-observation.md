@@ -17,6 +17,8 @@ Downloaded source was read as data and never executed.
 | `pvenetcommit.service` | [pve-manager `services/pvenetcommit.service`](https://github.com/proxmox/pve-manager/blob/700a5e0cdc420a54da34eb4327ac49802a472e4f/services/pvenetcommit.service) | `700a5e0` |
 | `SDN.pm (API)` | [pve-network `src/PVE/API2/Network/SDN.pm`](https://github.com/proxmox/pve-network/blob/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/API2/Network/SDN.pm) | `1dd2e3c` |
 | `RPCEnvironment.pm` | [pve-access-control `src/PVE/RPCEnvironment.pm`](https://github.com/proxmox/pve-access-control/blob/361cd9bcaddd149333dc0cb5f5ea2c6230d27da6/src/PVE/RPCEnvironment.pm) | `361cd9b`, the last commit before the pve-manager pin date |
+| `ACL.pm` | [pve-access-control `src/PVE/API2/ACL.pm`](https://github.com/proxmox/pve-access-control/blob/361cd9bcaddd149333dc0cb5f5ea2c6230d27da6/src/PVE/API2/ACL.pm) | `361cd9b` |
+| `AccessControl.pm` | [pve-access-control `src/PVE/AccessControl.pm`](https://github.com/proxmox/pve-access-control/blob/361cd9bcaddd149333dc0cb5f5ea2c6230d27da6/src/PVE/AccessControl.pm) | `361cd9b` |
 
 The pve-network and pve-access-control commits are not pinned by this repository yet.
 They were chosen by date, and pinning them is decision D6.
@@ -41,7 +43,7 @@ They were chosen by date, and pinning them is decision D6.
 - The per-interface read requires `Sys.Audit` on `/nodes/{node}` (`Network.pm:823`), applies no bridge filter, and returns the whole parsed interface hash, including `comments`, `options` and `options6` (`Network.pm:848-859`).
   It returns `lo` because the parser adds a default `lo` when the file has none (`Interfaces.pm:359-366`).
 - The collection returns the native `changes` diff (`Network.pm:415-419`).
-  It is `diff -b -N -u` between the active and staged files (`INotify.pm:66-84`), so it ignores whitespace changes and shows three lines of context.
+  It is `diff -b -N -u` between the active and staged files (`INotify.pm:66-84`), so it ignores changes in the amount of whitespace and shows three lines of context.
 - Top-level lines such as `source`, `source-directory` and `mapping` are kept in `options` on the file object, not on any interface (`Interfaces.pm:332-333`), so no API response returns them.
   Sourced files are never read.
 - There is no digest.
@@ -70,7 +72,8 @@ The writer also rejects the whole write when any interface fails its checks, for
 | A `netmask` that is neither a prefix length nor a convertible dotted mask | The address is written without it | `Interfaces.pm:577-588` | Yes |
 | An OVS port, bond or internal port that no bridge lists | Replaced by a bare `manual` stanza, losing all of its settings | `Interfaces.pm:850-863` | Yes |
 | An OVS port of a non-OVS bridge | Deleted | `Interfaces.pm:864-867` | Yes |
-| `vlan-raw-device` and `vlan-id` on `<parent>.<id>` names, and `vlan-id` on `vlan<id>` names | Deleted, because the name carries them | `Interfaces.pm:971-984` | Raw only, but meaning is kept |
+| `vlan-raw-device` and `vlan-id` on `<parent>.<id>` names, and `vlan-id` on `vlan<id>` names | Kept by the parser, deleted by the writer because the name carries them | `Interfaces.pm:258-259`, `283-284`, `971-984` | Yes, meaning is kept |
+| Tokens without `=` in `ovs_options` of OVS ports, bonds and internal ports | Dropped while the parser extracts `tag`, `bond_mode` and `lacp`, and again by the writer | `Interfaces.pm:47-49`, `391-403`, `451`, `462`, `735-756` | Raw only |
 | Comment lines outside a stanza, and the file header | Skipped by the parser and replaced by a fixed header | `Interfaces.pm:195`, `1075-1087` | Raw only |
 
 ### Rewritten settings
@@ -82,15 +85,15 @@ The writer also rejects the whole write when any interface fails its checks, for
 | `allow-hotplug`, `allow-auto` | Read as autostart and written as `auto` | `Interfaces.pm:197-204`, `1146-1153` | Raw only |
 | `bridge-stp` | Normalized to `on` or `off` | `Interfaces.pm:300-305`, `636` | Raw only, meaning is kept |
 | `bridge-fd` | Defaults to `0` when STP is off | `Interfaces.pm:377-382`, `648-650` | Raw only |
-| `bridge-ports`, `bond-slaves` | Duplicates removed, sorted, separators normalized | `Interfaces.pm:285-299`, `628-630`, `667-669` | Raw only, meaning is kept |
+| `bridge-ports`, `bond-slaves` | Each option line is deduplicated and sorted, repeated lines are concatenated without deduplication, separators are normalized, and an empty list is written as `none` | `Interfaces.pm:285-299`, `628-630`, `667-669` | Raw only, meaning is kept |
 | `bond-miimon` | Defaults to `100` when absent | `Interfaces.pm:672-673` | Yes |
-| `bond-mode` | Numeric modes become names, and an absent mode becomes `balance-rr` | `Interfaces.pm:308-316`, `676-677` | Partly |
+| `bond-mode` | Numeric modes become names, and an absent mode becomes `balance-rr` | `Interfaces.pm:308-316`, `676-677` | Partly. The name conversion happens in the parser, the default is visible |
 | Autostart of bond slaves, OVS bond slaves and OVS ports | Forced on for slaves and off for OVS ports | `Interfaces.pm:733`, `879`, `904`, `920-922` | Yes |
 | `ovs_options` | `tag`, `bond_mode` and `lacp` are extracted, then reinserted in Perl hash order | `Interfaces.pm:43-101`, `390-403`, `735-756` | Raw only, order is unpredictable |
-| `allow-ovs` and `allow-<bridge>` lines | Removed at parse and regenerated from the model | `Interfaces.pm:511-535`, `766-771`, `1147-1149` | Raw only |
+| `allow-ovs` and `allow-<bridge>` lines | Removed at parse and regenerated from the model. With ifupdown2 installed the writer emits `auto` instead | `Interfaces.pm:511-535`, `766-771`, `818`, `1146-1153` | Raw only |
 | Addresses | `address` and `netmask` are merged into prefix form | `Interfaces.pm:470-499`, `577-588` | Raw only, meaning is kept |
 | Comments inside a stanza | Moved after its options, trailing whitespace removed, moved for IPv6-only stanzas | `Interfaces.pm:221-227`, `790-802`, `1155-1162` | Raw only |
-| Stanza order | Sorted by interface class, then by original position, with top-level lines interleaved | `Interfaces.pm:1089-1143`, `1169` | Raw only |
+| Stanza order | Sorted by interface class, then by original position, with top-level lines interleaved | `Interfaces.pm:191`, `214`, `1089-1143`, `1169` | Partly. Interface order follows the returned `priority`, top-level line placement is unknown |
 
 Unknown settings inside a stanza are kept in order within their address family (`Interfaces.pm:319-321`, `793-795`).
 
@@ -108,11 +111,17 @@ Otherwise it is `incomplete` with private reasons, and every mutation on N is re
 
 1. The collection, every per-interface read and the `lo` read succeed for N.
 2. Bridge visibility is proven.
-   Either the authenticated identity is `root@pam`, or the caller holds `SDN.Audit` or `SDN.Use` on `/sdn/zones/localnetwork` with propagation and no ACL entry below that path narrows it.
-   `GET /access/permissions` cannot prove the second part, because it omits paths where the caller has no privilege (`RPCEnvironment.pm:279-286`).
-   A fully narrowing entry is therefore invisible there.
-   The check needs `GET /access/acl` with `Sys.Audit` on `/access`, and whether that read returns every ACL entry was not verified.
-   Until it is, only `root@pam` meets this criterion.
+   Either the authenticated identity is `root@pam`, or every bridge path grants `SDN.Audit` or `SDN.Use`.
+   A non-root caller proves the second case in three steps.
+   - Hold `Sys.Audit` on `/access`.
+     `GET /access/acl` is open to every user and is otherwise filtered to paths the caller may modify, but with that privilege it returns every entry (`ACL.pm:39-43`, `74`, `85`).
+   - Take every ACL path at or below `/sdn/zones/localnetwork` from that list.
+   - Query `GET /access/permissions` with `path` set to each of those paths and to one child path that has no entry.
+     The single-path form evaluates any path (`RPCEnvironment.pm:136-176`, `AccessControl.pm:1793-1901`), unlike the whole-tree form, which omits paths without privileges (`RPCEnvironment.pm:279-286`).
+     A bridge without its own entry inherits from its parent, so the child path covers every unlisted bridge.
+   Every queried path must grant one of the two privileges.
+   This proof is reasoned from source and not yet tested against a fake or a capture.
+   An ACL change after the check is not detected.
 3. Every bridge referenced by another interface, for example as a VLAN parent, appears in the collection.
 4. The node's installed `libpve-common-perl` version, read from `GET /nodes/{node}/apt/versions` with `Sys.Audit`, has a reviewed serializer pin.
 5. The native pending diff is absent.
@@ -120,7 +129,8 @@ Otherwise it is `incomplete` with private reasons, and every mutation on N is re
 
 Sourced files and top-level lines stay `unknown` in every observation.
 The tool never reports them as absent.
-Creating an interface whose name matches an SDN VNet or fabric interface, as listed by the collection with `type=include_sdn`, is refused.
+Creating an interface whose name matches an SDN VNet or fabric interface listed by the collection with `type=include_sdn` is refused.
+That list is access filtered (`Network.pm:432`), so a hidden VNet with the same name is not caught.
 
 The observation command is read-only and private, and it is worth building before any mutation.
 It returns the model, the completeness verdict and its reasons through the private result channel.
@@ -153,6 +163,7 @@ The confirmation warning must say so.
 | Collection | Any user, filtered as above |
 | Per-interface read, package versions | `Sys.Audit` on `/nodes/{node}` |
 | Bridge visibility | `root@pam`, or `SDN.Audit` or `SDN.Use` on `/sdn/zones/localnetwork/<bridge>` |
+| Proving bridge visibility without `root@pam` | `Sys.Audit` on `/access` for the unfiltered ACL list, and any user for the caller's own `GET /access/permissions` |
 | Create, update, delete, apply, revert | `Sys.Modify` on `/nodes/{node}` |
 
 ## Secrets and private output
@@ -204,8 +215,9 @@ A lost revert response is uncertain, and the next observation shows whether a st
   Later commits on `Interfaces.pm` change behavior, including bond and bridge alias parsing, comment sanitizing, VRF preservation, line-break refusal and `ovs_options` validation, so each supported version needs its own review.
 - Whether the `published-current` capture matches the pve-manager pin.
   The pin adds a pattern to `ovs_options` (`Network.pm:108-114`) that the capture lacks.
-- The runtime meaning of the injected defaults, such as `bridge-fd 0` and `bond-miimon 100`, under ifupdown2. ifupdown2 source was not reviewed.
-- Whether `GET /access/acl` returns every ACL entry to a caller with `Sys.Audit` on `/access`.
+- The runtime meaning of the injected defaults, such as `bridge-fd 0` and `bond-miimon 100`, under ifupdown2.
+  ifupdown2 source was not reviewed.
+- The non-root bridge visibility proof in criterion 2 against a running system, in particular the single-path permission query for a path without an entry.
 
 ## Out of scope
 
