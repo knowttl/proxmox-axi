@@ -116,7 +116,7 @@ Otherwise it is `incomplete` with private reasons, and every mutation on N is re
    - Hold `Sys.Audit` on `/access`, established by `GET /access/permissions` with `path=/access` and not by a successful ACL read, since every user may read the filtered list.
      `GET /access/acl` is open to every user and is otherwise filtered to paths the caller may modify, but with that privilege it returns every entry (`ACL.pm:39-43`, `74`, `85`).
    - Take every ACL path that equals `/sdn/zones/localnetwork` or starts with `/sdn/zones/localnetwork/` from that list, so that a sibling such as `/sdn/zones/localnetwork2` never matches.
-   - Query `GET /access/permissions` with `path`, URL encoded, set to each of those paths and to one child path that has no entry.
+   - Query `GET /access/permissions` with `path`, URL encoded, set to each of those paths and to one direct child path, `/sdn/zones/localnetwork/<unused>`, that has no entry.
      The single-path form evaluates any path (`RPCEnvironment.pm:136-176`, `AccessControl.pm:1793-1901`), unlike the whole-tree form, which omits paths without privileges (`RPCEnvironment.pm:279-286`).
      A bridge without its own entry inherits from its parent, so the child path covers every unlisted bridge.
    Every queried path must grant one of the two privileges.
