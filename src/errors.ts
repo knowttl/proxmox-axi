@@ -4,6 +4,8 @@ import type { PrivateResults } from './private-results.js'
 export type LockRefusal = 'invalid-lock-token' | 'pending-changes'
 
 export class Failure extends Error {
+  // Set only from the exact pve-manager reply that the named interface is absent from the parsed file.
+  interfaceMissing?: true
   // Set only from an exact provider refusal; the provider text itself is never kept or printed.
   lockRefusal?: { context: string, reason: LockRefusal }
 
@@ -43,6 +45,8 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     if (!body || typeof body !== 'object' || Array.isArray(body)) return failure
     results.registerMinted(body)
     const { message: bodyMessage, errors } = body as { message?: unknown, errors?: unknown }
+    if (response.statusCode === 400 && errors && typeof errors === 'object' && !Array.isArray(errors) &&
+      Object.keys(errors).length === 1 && (errors as Record<string, unknown>).iface === 'interface does not exist') failure.interfaceMissing = true
     const message = typeof bodyMessage === 'string' ? bodyMessage : response.statusMessage?.slice(0, 1024)
     if (typeof bodyMessage === 'string') {
       const refusal = lockRefusal(response.statusCode ?? 0, bodyMessage)
