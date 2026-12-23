@@ -235,9 +235,11 @@ Use `get '/nodes/{node}/network'` or `get '/nodes/{node}/network/{iface}'` with 
 Follow the [installed node-network guide](skills/proxmox-axi/references/node-network.md) for private pending diffs and observation limits.
 Network mutations are deferred until authoritative complete configuration observation and serialization-preservation safeguards can be established.
 Bridge/VLAN/bond create, update and delete, network apply/revert and OVS mutations remain refused, including through batches.
-The follow-up is [complete network observation and preservation design](https://github.com/knowttl/proxmox-axi/issues/71).
+The [network observation and preservation design](docs/design/node-network-observation.md) records what mutations would need.
 Active interface flags do not establish active addresses; visibility and active configuration remain explicitly unverified.
-The pinned [network API](https://github.com/proxmox/pve-manager/blob/700a5e0cdc420a54da34eb4327ac49802a472e4f/PVE/API2/Network.pm) and [shadow-file implementation](https://github.com/proxmox/pve-common/blob/de518d407aa349bfe3ac925da2638263784e2096/src/PVE/INotify.pm) separate pending edits from application and expose no optimistic CRUD digest.
+The reviewed [network API](https://github.com/proxmox/pve-manager/blob/700a5e0cdc420a54da34eb4327ac49802a472e4f/PVE/API2/Network.pm) and [shadow-file implementation](https://github.com/proxmox/pve-common/blob/de518d407aa349bfe3ac925da2638263784e2096/src/PVE/INotify.pm) separate pending edits from application and expose no optimistic CRUD digest.
+These are the upstream commits reviewed for that behavior, not the release behind the `published-current` capture.
+The capture predates the network API commit, which adds a line-break pattern to `ovs_options` that the capture lacks, and the shadow-file commit is not a tagged release.
 
 ### Guest power control
 
