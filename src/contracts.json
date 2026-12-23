@@ -31648,7 +31648,7 @@
                 "alias": {
                   "type": "string",
                   "maxLength": 256,
-                  "pattern": "^(?:[A-Za-z0-9 ()._-]{0,256})$"
+                  "pattern": "^(?:[ (-_a-z]{0,256})$"
                 },
                 "isolate-ports": {
                   "type": "boolean"
@@ -31968,7 +31968,7 @@
                 "alias": {
                   "type": "string",
                   "maxLength": 256,
-                  "pattern": "^(?:[A-Za-z0-9 ()._-]{0,256})$"
+                  "pattern": "^(?:[ (-_a-z]{0,256})$"
                 },
                 "delete": {
                   "type": "string",
@@ -155433,7 +155433,7 @@
                 "alias": {
                   "type": "string",
                   "maxLength": 256,
-                  "pattern": "^(?:[A-Za-z0-9 ()._-]{0,256})$"
+                  "pattern": "^(?:[ (-_a-z]{0,256})$"
                 },
                 "lock-token": {
                   "oneOf": [
@@ -156093,7 +156093,7 @@
                 "alias": {
                   "type": "string",
                   "maxLength": 256,
-                  "pattern": "^(?:[A-Za-z0-9 ()._-]{0,256})$"
+                  "pattern": "^(?:[ (-_a-z]{0,256})$"
                 },
                 "delete": {
                   "type": "string",

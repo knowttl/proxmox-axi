@@ -110,6 +110,7 @@ It lists the guests this account can see with `GET /cluster/resources` of type `
 For each guest it reads `GET /nodes/{node}/qemu/{vmid}/pending` or `GET /nodes/{node}/lxc/{vmid}/pending`, which lists the current and pending value of every key.
 A `net<n>` key whose current or pending value has `bridge=<vnet>` is a reference, and a pending delete still counts until it is applied.
 A guest whose configuration read is denied or fails refuses the gate, because an unread guest is never treated as free of references, and the error names only the guest type.
+Guests on an offline node cannot be read, so the gate refuses until that node is back.
 Snapshot configurations are not read, so a rollback can restore a NIC on a VNet that no longer exists.
 An alias or `vlanaware` change does not run the gate.
 

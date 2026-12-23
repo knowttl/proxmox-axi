@@ -199,8 +199,8 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
   await t.test('a VNet is created, updated and deleted with previews of what will change', async () => {
     const ref = await reset()
     const from = requests.length
-    const create = await confirmed('create', vnets, { vnet: 'vneta', zone: 'zonev', tag: 10, alias: 'Lab (A)', vlanaware: true, ...ref })
-    assert.deepEqual(create.preview.frame.payload, { before: null, after: { type: 'vnet', vnet: 'vneta', zone: 'zonev', tag: 10, alias: 'Lab (A)', vlanaware: true },
+    const create = await confirmed('create', vnets, { vnet: 'vneta', zone: 'zonev', tag: 10, alias: 'Lab (A): 1/2, b+c;d', vlanaware: true, ...ref })
+    assert.deepEqual(create.preview.frame.payload, { before: null, after: { type: 'vnet', vnet: 'vneta', zone: 'zonev', tag: 10, alias: 'Lab (A): 1/2, b+c;d', vlanaware: true },
       pending: null, visibility: 'unknown' })
     assert.equal(create.preview.value.visibility, 'unknown')
     const messages: string[] = create.preview.value.warnings[0].messages
@@ -208,8 +208,8 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
     assert.ok(messages.some(text => text.startsWith('HIDDEN VNET: a VNet this account cannot see may already use this ID or this tag in the zone.')))
     assert.equal(create.result.value.status, 'success', JSON.stringify(create.result.value))
     assert.deepEqual(Object.fromEntries(new URLSearchParams(mutations(create.from)[0]!.body)),
-      { vnet: 'vneta', zone: 'zonev', tag: '10', alias: 'Lab (A)', vlanaware: '1', 'lock-token': (await readFile(String((ref['lock-token'] as Row).file), 'utf8')).trim() })
-    assert.deepEqual(fake.config.get('vneta'), { type: 'vnet', zone: 'zonev', tag: 10, alias: 'Lab (A)', vlanaware: 1 })
+      { vnet: 'vneta', zone: 'zonev', tag: '10', alias: 'Lab (A): 1/2, b+c;d', vlanaware: '1', 'lock-token': (await readFile(String((ref['lock-token'] as Row).file), 'utf8')).trim() })
+    assert.deepEqual(fake.config.get('vneta'), { type: 'vnet', zone: 'zonev', tag: 10, alias: 'Lab (A): 1/2, b+c;d', vlanaware: 1 })
     // A simple zone VNet gains a MAC address from Proxmox, which the post-write check allows.
     const simple = await confirmed('create', vnets, { vnet: 'vnetb', zone: 'zones', ...ref })
     assert.equal(simple.result.value.status, 'success', JSON.stringify(simple.result.value))
@@ -218,7 +218,7 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
 
     fake.running.set('vneta', { ...fake.config.get('vneta') })
     const update = await confirmed('set', vnet, { vnet: 'vneta', alias: 'Lab B', delete: 'vlanaware', ...ref })
-    assert.deepEqual(update.preview.frame.payload.before, { type: 'vnet', vnet: 'vneta', zone: 'zonev', tag: 10, alias: 'Lab (A)', vlanaware: 1 })
+    assert.deepEqual(update.preview.frame.payload.before, { type: 'vnet', vnet: 'vneta', zone: 'zonev', tag: 10, alias: 'Lab (A): 1/2, b+c;d', vlanaware: 1 })
     assert.deepEqual(update.preview.frame.payload.after, { type: 'vnet', vnet: 'vneta', zone: 'zonev', tag: 10, alias: 'Lab B' })
     assert.equal(update.preview.frame.payload.pending.vnet, 'vneta')
     assert.equal(update.result.value.status, 'success', JSON.stringify(update.result.value))
@@ -329,7 +329,7 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
     const refused: [string, string, Row][] = [
       ['create', vnets, { vnet: 'vnetb', zone: 'zonev', tag: 11, 'isolate-ports': true, ...ref }], ['create', vnets, { vnet: 'vnetb', zone: 'zonev', tag: 11, type: 'vnet', ...ref }],
       ['create', vnets, { vnet: 'vnetb', zone: 'zonev', tag: 11, mac: 'bc:24:11:00:00:01', ...ref }], ['create', vnets, { vnet: 'vnetb', tag: 11, ...ref }],
-      ['create', vnets, { vnet: 'vnetb', zone: 'zonev', alias: 'line\nbreak', ...ref }], ['create', vnets, { vnet: 'vnetb', zone: 'zonev', alias: 'semi;colon', ...ref }],
+      ['create', vnets, { vnet: 'vnetb', zone: 'zonev', alias: 'line\nbreak', ...ref }], ['create', vnets, { vnet: 'vnetb', zone: 'zonev', alias: 'quoted "name"', ...ref }],
       ['set', vnet, { vnet: 'vneta', alias: 'a', digest: 'a'.repeat(40), ...ref }], ['set', vnet, { vnet: 'vneta', delete: 'zone', ...ref }],
       ['set', vnet, { vnet: 'vneta', delete: 'isolate-ports', ...ref }], ['set', vnet, { vnet: 'vneta', tag: 12, delete: 'tag', ...ref }],
       ['set', vnet, { vnet: 'vneta', 'isolate-ports': false, ...ref }], ['set', vnet, { vnet: 'vneta', 'release-lock': true, ...ref }],
@@ -477,6 +477,6 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
       for (const form of [token, encodeURIComponent(token), Buffer.from(token).toString('base64')]) assert.equal(text.includes(form), false)
     }
     for (const text of [...publicText, ...stored]) for (const fragment of [canary, 'virtio=', 'hwaddr', 'Parameter verification', 'already exist in vnet',
-      'subnets exist', 'perl5', 'something else', 'no route', 'Lab (A)']) assert.equal(text.includes(fragment), false, fragment)
+      'subnets exist', 'perl5', 'something else', 'no route', 'Lab (A): 1/2, b+c;d']) assert.equal(text.includes(fragment), false, fragment)
   })
 })
