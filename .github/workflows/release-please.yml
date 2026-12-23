@@ -7,42 +7,74 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  id-token: write
 
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      sha: ${{ steps.release.outputs.sha }}
     steps:
       - uses: googleapis/release-please-action@v4
         id: release
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  verify:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
       - uses: actions/checkout@v6
-        if: ${{ steps.release.outputs.release_created }}
         with:
-          ref: ${{ steps.release.outputs.tag_name }}
+          ref: ${{ needs.release-please.outputs.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
-        if: ${{ steps.release.outputs.release_created }}
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@v4
+
+      # Ubuntu restricts unprivileged user namespaces through AppArmor by default.
+      - name: Allow the isolated test namespace
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # test:selective installs offline, so fill the pnpm store first.
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test:selective
+
+  publish:
+    needs: [release-please, verify]
+    if: ${{ needs.release-please.outputs.release_created }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-please.outputs.sha }}
+
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
 
       - uses: pnpm/action-setup@v4
-        if: ${{ steps.release.outputs.release_created }}
 
       - run: pnpm install --frozen-lockfile
-        if: ${{ steps.release.outputs.release_created }}
 
       - run: pnpm build
-        if: ${{ steps.release.outputs.release_created }}
 
       # setup-node writes a placeholder token that would override OIDC authentication.
       - name: Enable OIDC trusted publishing
-        if: ${{ steps.release.outputs.release_created }}
         run: sed -i '/:_authToken=/d' "$NPM_CONFIG_USERCONFIG"
 
       - run: npm publish --access public --provenance
-        if: ${{ steps.release.outputs.release_created }}
