@@ -24103,16 +24103,259 @@
       "method": "POST",
       "path": "/cluster/sdn/vnets",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/885"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/885",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "create sdn vnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets",
+            "id": "vnet",
+            "types": {
+              "vnet": {
+                "inputs": [
+                  "zone",
+                  "tag",
+                  "alias",
+                  "vlanaware"
+                ],
+                "required": [
+                  "zone"
+                ]
+              }
+            },
+            "stored": {
+              "type": "vnet"
+            },
+            "generated": [
+              "mac"
+            ],
+            "parent": {
+              "collection": "/cluster/sdn/zones",
+              "input": "zone",
+              "types": [
+                "simple",
+                "vlan"
+              ]
+            },
+            "guestGate": [
+              "zone",
+              "tag"
+            ],
+            "refusals": [
+              "vnet-exists",
+              "tag-in-use",
+              "tag-refused"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "lock-token",
+          "zone",
+          "tag",
+          "alias",
+          "vlanaware"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "lock-token",
+          "zone"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputPatterns": {
+          "zone": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "HIDDEN VNET: a VNet this account cannot see may already use this ID or this tag in the zone. Proxmox then refuses the create and nothing changes."
+          }
+        ],
+        "reason": "Confirmed create of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef. Port isolation, VNet firewall and VNet IP routes are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn/zones/{zone}",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Vnets.pm create with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
+      },
+      "inputs": [
+        {
+          "name": "alias",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "isolate-ports",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "tag",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "type",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "vlanaware",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "vnet",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "zone",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-DELETE-f0f3a86ca2",
       "method": "DELETE",
       "path": "/cluster/sdn/vnets/{vnet}",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/886"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/886",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "delete sdn vnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets",
+            "id": "vnet",
+            "types": {
+              "vnet": {
+                "inputs": [
+                  "zone",
+                  "tag",
+                  "alias",
+                  "vlanaware"
+                ],
+                "required": [
+                  "zone"
+                ]
+              }
+            },
+            "stored": {
+              "type": "vnet"
+            },
+            "generated": [
+              "mac"
+            ],
+            "parent": {
+              "collection": "/cluster/sdn/zones",
+              "input": "zone",
+              "types": [
+                "simple",
+                "vlan"
+              ]
+            },
+            "guestGate": [
+              "zone",
+              "tag"
+            ],
+            "refusals": [
+              "vnet-has-subnets"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "lock-token"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "VNET DELETION: explicitly confirm the selected VNet. Proxmox refuses it while the VNet has subnets, including ones this account cannot see."
+          }
+        ],
+        "reason": "Confirmed delete of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef, refused while a visible guest has a NIC on the VNet when the VNet is deleted or its zone or tag changes. Port isolation, VNet firewall and VNet IP routes are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+        },
+        "privileges": {
+          "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+          "user": "all"
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Vnets.pm delete with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
+      },
+      "inputs": [
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "vnet",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-GET-0a48aa7f89",
@@ -24127,8 +24370,152 @@
       "method": "PUT",
       "path": "/cluster/sdn/vnets/{vnet}",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/888"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/888",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "update sdn vnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets",
+            "id": "vnet",
+            "types": {
+              "vnet": {
+                "inputs": [
+                  "zone",
+                  "tag",
+                  "alias",
+                  "vlanaware"
+                ],
+                "required": [
+                  "zone"
+                ]
+              }
+            },
+            "stored": {
+              "type": "vnet"
+            },
+            "generated": [
+              "mac"
+            ],
+            "parent": {
+              "collection": "/cluster/sdn/zones",
+              "input": "zone",
+              "types": [
+                "simple",
+                "vlan"
+              ]
+            },
+            "guestGate": [
+              "zone",
+              "tag"
+            ],
+            "refusals": [
+              "modified-configuration",
+              "zone-change-has-subnets",
+              "vlanaware-has-subnets",
+              "tag-in-use",
+              "tag-refused"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "lock-token",
+          "zone",
+          "tag",
+          "alias",
+          "vlanaware",
+          "delete"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputPatterns": {
+          "zone": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])",
+          "delete": "^(?:tag|alias|vlanaware)(?:,(?:tag|alias|vlanaware))*$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          }
+        ],
+        "reason": "Confirmed update of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef and the staged file digest read by the tool, refused while a visible guest has a NIC on the VNet when the VNet is deleted or its zone or tag changes. Port isolation, VNet firewall and VNet IP routes are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+        },
+        "privileges": {
+          "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+          "user": "all"
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Vnets.pm update with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
+      },
+      "inputs": [
+        {
+          "name": "alias",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "delete",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "digest",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "isolate-ports",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "tag",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "vlanaware",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "vnet",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "zone",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-GET-57cfed6926",
@@ -24293,6 +24680,9 @@
             },
             "lists": [
               "nodes"
+            ],
+            "refusals": [
+              "zone-exists"
             ]
           }
         },
@@ -24555,6 +24945,9 @@
             },
             "lists": [
               "nodes"
+            ],
+            "refusals": [
+              "zone-in-use"
             ]
           }
         },
@@ -24664,6 +25057,9 @@
             },
             "lists": [
               "nodes"
+            ],
+            "refusals": [
+              "modified-configuration"
             ]
           }
         },

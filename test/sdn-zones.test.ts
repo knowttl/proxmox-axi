@@ -14,7 +14,8 @@ const executable = new URL('../../bin/proxmox-axi.mjs', import.meta.url).pathnam
 const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('PROXMOX_AXI_')))
 const id = (method: string, path: string) => `OP-${method}-${createHash('sha256').update(`${method} ${path}`).digest('hex').slice(0, 10)}`
 const lock = '/cluster/sdn/lock', zones = '/cluster/sdn/zones', zone = '/cluster/sdn/zones/{zone}', batch = '/nodes/{node}/execute'
-const grants = [id('POST', lock), id('DELETE', lock), id('POST', zones), id('PUT', zone), id('DELETE', zone), id('POST', batch)]
+const vnets = '/cluster/sdn/vnets', vnet = '/cluster/sdn/vnets/{vnet}'
+const grants = [id('POST', lock), id('DELETE', lock), id('POST', zones), id('PUT', zone), id('DELETE', zone), id('POST', vnets), id('PUT', vnet), id('DELETE', vnet), id('POST', batch)]
 // pve-network 1dd2e3c: lock_sdn_config dies with this text, prefixed by the handler's own message, before the edit runs.
 const tokenRefusal = (verb: string) => `${verb} sdn zone object failed: invalid lock token provided! at /usr/share/perl5/PVE/Network/SDN.pm line 305.\n`
 const staged = 'STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock.'
@@ -130,7 +131,9 @@ test('SDN zone create, update and delete under the held lock', async t => {
     const code = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
     publicText.push(stdout, stderr)
     assert.equal(stderr, '')
-    return { code, value: JSON.parse(stdout), frame: bytes.length ? JSON.parse(bytes.subarray(4).toString()) : undefined }
+    // A flag refused while the arguments are parsed is printed before --format is read, so it stays TOON text.
+    const value = stdout.startsWith('{') ? JSON.parse(stdout) : { raw: stdout }
+    return { code, value, frame: bytes.length ? JSON.parse(bytes.subarray(4).toString()) : undefined }
   }
   let bodies = 0
   const command = async (verb: string, route: string, api: Row, flags: string[], privateResult = true) => {
@@ -243,7 +246,8 @@ test('SDN zone create, update and delete under the held lock', async t => {
       assert.ok(['INVALID_INPUT', 'CONTRACT_UNRESOLVED'].includes(String(errorCode(result))), `${verb} ${route} ${JSON.stringify(api)}: ${JSON.stringify(result.value)}`)
       assert.equal(result.frame, undefined)
     }
-    assert.equal(errorCode(await run(['create', zones, '--api-zone', 'zoneb', '--api-type', 'simple', '--api-lock-token', token, '--preview'])), 'INVALID_INPUT')
+    const flag = await run(['create', zones, '--api-zone', 'zoneb', '--api-type', 'simple', '--api-lock-token', token, '--preview'])
+    assert.match(String(flag.value.raw), /code: INVALID_INPUT\n  message: Secret arguments are not accepted/)
     assert.equal(requests.length, from)
   })
 
@@ -424,13 +428,14 @@ test('SDN zone create, update and delete under the held lock', async t => {
     const inputs: Record<string, Row> = {
       'POST /cluster/sdn/lock': {}, 'DELETE /cluster/sdn/lock': ref, 'POST /cluster/sdn/zones': { zone: 'zonea', type: 'simple', ...ref },
       'PUT /cluster/sdn/zones/{zone}': { zone: 'zonea', mtu: 1400, ...ref }, 'DELETE /cluster/sdn/zones/{zone}': { zone: 'zonea', ...ref },
-      'GET /cluster/sdn/vnets/{vnet}/subnets': { vnet: 'vneta' }, 'GET /cluster/sdn/dry-run': { node: 'node-a' },
+      'POST /cluster/sdn/vnets': { vnet: 'vneta', zone: 'zonea', ...ref }, 'PUT /cluster/sdn/vnets/{vnet}': { vnet: 'vneta', alias: 'a', ...ref },
+      'DELETE /cluster/sdn/vnets/{vnet}': { vnet: 'vneta', ...ref }, 'GET /cluster/sdn/vnets/{vnet}/subnets': { vnet: 'vneta' }, 'GET /cluster/sdn/dry-run': { node: 'node-a' },
     }
     const { operations } = JSON.parse(await readFile(new URL('../../inventory.json', import.meta.url), 'utf8')) as {
       operations: { method: string, path: string, variants: { release: string, callable: boolean }[] }[] }
     const admitted = operations.filter(row => row.path.startsWith('/cluster/sdn') && !row.path.includes('/firewall') &&
       row.variants.some(variant => variant.release === 'published-current' && variant.callable))
-    assert.equal(admitted.length, 15)
+    assert.equal(admitted.length, 18)
     fake.version = '8.2.7'
     for (const { method, path } of admitted) {
       const verb = ({ GET: 'get', POST: 'create', PUT: 'set', DELETE: 'delete' } as Record<string, string>)[method]!

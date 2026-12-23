@@ -22,8 +22,8 @@ const zoneTypes = { simple: { inputs: ['nodes', 'mtu', 'ipam'] }, vlan: { inputs
 export function sdnPolicyError(operation: { method: string, path: string }, review: Contract['policy']): string | undefined {
   const binding = review.stateBinding
   if (review.allowedInputs?.includes('lock-token') && !review.sensitiveInputs?.includes('lock-token')) return 'the lock token must be a SecretRef'
-  if (binding?.kind === 'sdn' && review.secrets === 'none') return 'an SDN write must keep its token and results private'
-  if (['write', 'batch'].includes(review.effect) && operation.path.startsWith('/cluster/sdn') && binding?.kind !== 'sdn') return 'an SDN write needs the SDN state binding'
+  if (binding?.kind === 'sdn' && review.secrets !== 'private-result') return 'an SDN write must keep its token and results private'
+  if (['write', 'batch'].includes(review.effect) && /^\/cluster\/sdn(?:\/|$)/.test(operation.path) && binding?.kind !== 'sdn') return 'an SDN write needs the SDN state binding'
   if (binding?.kind !== 'sdn') return
   if (!binding.lockError) return 'an SDN write needs the lock_sdn_config prefix of its handler'
   if (!review.allowedInputs) return 'an SDN write needs allowedInputs'
@@ -32,6 +32,7 @@ export function sdnPolicyError(operation: { method: string, path: string }, revi
   if ((binding.lockToken === 'require') !== !!review.requiredInputs?.includes('lock-token')) return 'a token-bound SDN write must require lock-token'
   if (binding.lockToken === 'require' && !review.allowedInputs.includes('lock-token')) return 'a token-bound SDN write must allow lock-token'
   if (binding.object && !review.requiredInputs?.includes(binding.object.id)) return 'an SDN object write must require its ID input'
+  if (binding.object && !review.allowedInputs.includes(binding.object.id)) return 'an SDN object write must allow its ID input'
   if (binding.object && Object.values(binding.object.types).some(type => type.required?.some(name => !type.inputs.includes(name)))) return 'a required type input must be one of its inputs'
   if (binding.lockToken === 'mint' && review.fixedInputs?.['allow-pending'] !== false) return 'the lock must fix allow-pending to false'
   if (review.allowedInputs.includes('release-lock') && review.fixedInputs?.['release-lock'] !== false) return 'release-lock must be fixed to false'
@@ -69,7 +70,8 @@ export function reviewWrite(operation: Operation) {
     const verb = ({ POST: 'create', PUT: 'update', DELETE: 'delete' } as Record<string, string>)[method]!
     const deletable = '(?:nodes|mtu|ipam)'
     return { effect: 'write', transport: 'json', secrets: 'private-result', releases: ['published-current'],
-      stateBinding: { kind: 'sdn', lockToken: 'require', lockError: `${verb} sdn zone object failed`, object: { collection: '/cluster/sdn/zones', id: 'zone', types: zoneTypes, lists: ['nodes'] } },
+      stateBinding: { kind: 'sdn', lockToken: 'require', lockError: `${verb} sdn zone object failed`, object: { collection: '/cluster/sdn/zones', id: 'zone', types: zoneTypes, lists: ['nodes'],
+        refusals: method === 'POST' ? ['zone-exists'] : method === 'PUT' ? ['modified-configuration'] : ['zone-in-use'] } },
       allowedInputs: ['zone', 'lock-token', ...(method === 'POST' ? ['type', 'bridge', 'nodes', 'mtu', 'ipam'] : method === 'PUT' ? ['bridge', 'nodes', 'mtu', 'ipam', 'delete'] : [])],
       requiredInputs: ['zone', 'lock-token'], sensitiveInputs: ['lock-token'], ...(method !== 'DELETE' ? { inputFormats: { nodes: 'pve-sdn-node-list' } } : {}),
       ...(method !== 'DELETE' ? { inputPatterns: { bridge: '^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])', ipam: '^pve$(?![\\s\\S])',
@@ -83,6 +85,29 @@ export function reviewWrite(operation: Operation) {
       reason: `Confirmed ${verb} of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef${method === 'PUT' ? ' and the staged file digest read by the tool' : ''}. Other zone types, DNS, DHCP, controller and fabric settings are refused.`,
       reconciliation: { kind: 'none', reason: 'A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically.' },
       privileges: operation.permissions, response: operation.returns, source: `Pinned pve-network API2/Network/SDN/Zones.pm ${verb} with lock_sdn_config, and the simple and vlan zone plugin options.` }
+  }
+  if (operation.allowtoken !== 0 && operation.parameters.properties?.['lock-token'] && ((method === 'POST' && path === '/cluster/sdn/vnets' && name === 'create') ||
+    (path === '/cluster/sdn/vnets/{vnet}' && ((method === 'PUT' && name === 'update') || (method === 'DELETE' && name === 'delete'))))) {
+    const verb = ({ POST: 'create', PUT: 'update', DELETE: 'delete' } as Record<string, string>)[method]!
+    const deletable = '(?:tag|alias|vlanaware)'
+    return { effect: 'write', transport: 'json', secrets: 'private-result', releases: ['published-current'],
+      stateBinding: { kind: 'sdn', lockToken: 'require', lockError: `${verb} sdn vnet object failed`, object: { collection: '/cluster/sdn/vnets', id: 'vnet',
+        types: { vnet: { inputs: ['zone', 'tag', 'alias', 'vlanaware'], required: ['zone'] } }, stored: { type: 'vnet' }, generated: ['mac'],
+        parent: { collection: '/cluster/sdn/zones', input: 'zone', types: ['simple', 'vlan'] }, guestGate: ['zone', 'tag'],
+        refusals: method === 'POST' ? ['vnet-exists', 'tag-in-use', 'tag-refused'] : method === 'PUT' ?
+          ['modified-configuration', 'zone-change-has-subnets', 'vlanaware-has-subnets', 'tag-in-use', 'tag-refused'] : ['vnet-has-subnets'] } },
+      allowedInputs: ['vnet', 'lock-token', ...(method === 'DELETE' ? [] : ['zone', 'tag', 'alias', 'vlanaware']), ...(method === 'PUT' ? ['delete'] : [])],
+      requiredInputs: ['vnet', 'lock-token', ...(method === 'POST' ? ['zone'] : [])], sensitiveInputs: ['lock-token'],
+      ...(method !== 'DELETE' ? { inputPatterns: { zone: '^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])',
+        ...(method === 'PUT' ? { delete: `^${deletable}(?:,${deletable})*$(?![\\s\\S])` } : {}) } } : {}),
+      confirmationWarnings: [
+        { message: 'STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock.' },
+        ...(method === 'POST' ? [{ message: 'HIDDEN VNET: a VNet this account cannot see may already use this ID or this tag in the zone. Proxmox then refuses the create and nothing changes.' }] : []),
+        ...(method === 'DELETE' ? [{ message: 'VNET DELETION: explicitly confirm the selected VNet. Proxmox refuses it while the VNet has subnets, including ones this account cannot see.' }] : []),
+      ],
+      reason: `Confirmed ${verb} of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef${method === 'PUT' ? ' and the staged file digest read by the tool' : ''}${method === 'POST' ? '' : ', refused while a visible guest has a NIC on the VNet when the VNet is deleted or its zone or tag changes'}. Port isolation, VNet firewall and VNet IP routes are refused.`,
+      reconciliation: { kind: 'none', reason: 'A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically.' },
+      privileges: operation.permissions, response: operation.returns, source: `Pinned pve-network API2/Network/SDN/Vnets.pm ${verb} with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook.` }
   }
   if (operation.allowtoken !== 0 && ((method === 'POST' && path === '/cluster/firewall/groups' && name === 'create_security_group') ||
     (method === 'DELETE' && path === '/cluster/firewall/groups/{group}' && name === 'delete_security_group'))) {

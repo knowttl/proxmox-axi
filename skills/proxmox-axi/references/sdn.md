@@ -48,7 +48,8 @@ The confirmed lock delivers its token as the private result payload and never pr
 Store the token in a protected file at once, because every later SDN change and the release need it.
 The release request file names it only as a SecretRef, for example `{"lock-token":{"file":"<absolute-protected-token-file>"}}`.
 A literal token is refused before any request.
-The release preview lists the journaled operations taken with the same token, and warns when no successful lock in this journal returned it.
+The release preview lists the journaled operations taken with the same token on the same origin, and warns when no successful lock in this journal returned it there.
+The lock counts only for the same token on the same origin.
 Forced release and `allow-pending` true are refused.
 
 A lost lock response is uncertain and never retried.
@@ -80,5 +81,26 @@ A staged edit is not inert, because a reboot of any node commits all pending SDN
 Setting and deleting the same field in one update is refused.
 A lost answer, any other provider error and a staged zone that differs from the plan afterwards are uncertain and never retried.
 
-VNet and subnet changes, rollback and apply remain refused, including through batches.
+## SDN VNets
+
+Create, update and delete VNets under the same held lock, with the token as a SecretRef in every request file, for `published-current` targets.
+
+```sh
+proxmox-axi create '/cluster/sdn/vnets' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+proxmox-axi set '/cluster/sdn/vnets/{vnet}' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+proxmox-axi delete '/cluster/sdn/vnets/{vnet}' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+```
+
+A VNet takes `vnet`, `zone`, `tag`, `alias` and `vlanaware`, and its zone must be a visible `simple` or `vlan` zone.
+Port isolation, VNet firewall, VNet IP routes, a supplied `digest` and deleting `zone` are refused.
+An update sets only the fields it names, and its `delete` input removes `tag`, `alias` or `vlanaware`.
+The preview delivers privately the staged VNet before and after the edit and its pending view entry, binds them with the staged VNet and zone files, and reports `visibility: unknown`.
+A delete, and an update that changes or deletes `zone` or `tag`, read every guest this account can see, on every node, with its current and pending configuration.
+They are refused with `SDN_GUEST_REFERENCE` while any of those guests has a NIC on the VNet, and the confirmation repeats the check.
+A guest whose configuration cannot be read refuses the check, because it is never treated as free of references.
+These previews show the visibility limits, the same text for every account, because a hidden guest is not found.
+`SDN_OBJECT_EXISTS`, `SDN_TAG_IN_USE`, `SDN_TAG_REFUSED`, `SDN_SUBNETS_EXIST` and `SDN_CONFIGURATION_CHANGED` are Proxmox refusals that changed nothing.
+A lost answer, any other provider error and a staged VNet that differs from the plan afterwards are uncertain and never retried.
+
+Subnet changes, rollback and apply remain refused, including through batches.
 Do not bypass a refusal or infer that inspection makes a later change or apply safe.

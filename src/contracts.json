@@ -31648,8 +31648,7 @@
                 "alias": {
                   "type": "string",
                   "maxLength": 256,
-                  "not": {},
-                  "x-untranslated": "Perl pattern"
+                  "pattern": "^(?:[ (-_a-z]{0,256})$"
                 },
                 "isolate-ports": {
                   "type": "boolean"
@@ -31969,8 +31968,7 @@
                 "alias": {
                   "type": "string",
                   "maxLength": 256,
-                  "not": {},
-                  "x-untranslated": "Perl pattern"
+                  "pattern": "^(?:[ (-_a-z]{0,256})$"
                 },
                 "delete": {
                   "type": "string",
@@ -155318,12 +155316,104 @@
       "id": "OP-POST-20aa5522d1",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "create sdn vnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets",
+            "id": "vnet",
+            "types": {
+              "vnet": {
+                "inputs": [
+                  "zone",
+                  "tag",
+                  "alias",
+                  "vlanaware"
+                ],
+                "required": [
+                  "zone"
+                ]
+              }
+            },
+            "stored": {
+              "type": "vnet"
+            },
+            "generated": [
+              "mac"
+            ],
+            "parent": {
+              "collection": "/cluster/sdn/zones",
+              "input": "zone",
+              "types": [
+                "simple",
+                "vlan"
+              ]
+            },
+            "guestGate": [
+              "zone",
+              "tag"
+            ],
+            "refusals": [
+              "vnet-exists",
+              "tag-in-use",
+              "tag-refused"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "lock-token",
+          "zone",
+          "tag",
+          "alias",
+          "vlanaware"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "lock-token",
+          "zone"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputPatterns": {
+          "zone": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "HIDDEN VNET: a VNet this account cannot see may already use this ID or this tag in the zone. Proxmox then refuses the create and nothing changes."
+          }
+        ],
+        "reason": "Confirmed create of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef. Port isolation, VNet firewall and VNet IP routes are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn/zones/{zone}",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Vnets.pm create with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "post",
         "/cluster/sdn/vnets"
@@ -155343,25 +155433,43 @@
                 "alias": {
                   "type": "string",
                   "maxLength": 256,
-                  "not": {},
-                  "x-untranslated": "Perl pattern"
-                },
-                "isolate-ports": {
-                  "type": "boolean"
+                  "pattern": "^(?:[ (-_a-z]{0,256})$"
                 },
                 "lock-token": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "env"
+                      ],
+                      "properties": {
+                        "env": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file"
+                      ],
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  ],
+                  "x-secret": true
                 },
                 "tag": {
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 16777215
-                },
-                "type": {
-                  "enum": [
-                    "vnet"
-                  ],
-                  "type": "string"
                 },
                 "vlanaware": {
                   "type": "boolean"
@@ -155373,12 +155481,18 @@
                   "pattern": "^(?:[a-zA-Z][a-zA-Z0-9]*[a-zA-Z0-9])$"
                 },
                 "zone": {
-                  "type": "string"
+                  "type": "string",
+                  "allOf": [
+                    {
+                      "pattern": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])"
+                    }
+                  ]
                 }
               },
               "required": [
                 "vnet",
-                "zone"
+                "zone",
+                "lock-token"
               ],
               "dependencies": {}
             }
@@ -155433,12 +155547,89 @@
       "id": "OP-DELETE-f0f3a86ca2",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "delete sdn vnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets",
+            "id": "vnet",
+            "types": {
+              "vnet": {
+                "inputs": [
+                  "zone",
+                  "tag",
+                  "alias",
+                  "vlanaware"
+                ],
+                "required": [
+                  "zone"
+                ]
+              }
+            },
+            "stored": {
+              "type": "vnet"
+            },
+            "generated": [
+              "mac"
+            ],
+            "parent": {
+              "collection": "/cluster/sdn/zones",
+              "input": "zone",
+              "types": [
+                "simple",
+                "vlan"
+              ]
+            },
+            "guestGate": [
+              "zone",
+              "tag"
+            ],
+            "refusals": [
+              "vnet-has-subnets"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "lock-token"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "VNET DELETION: explicitly confirm the selected VNet. Proxmox refuses it while the VNet has subnets, including ones this account cannot see."
+          }
+        ],
+        "reason": "Confirmed delete of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef, refused while a visible guest has a NIC on the VNet when the VNet is deleted or its zone or tag changes. Port isolation, VNet firewall and VNet IP routes are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+        },
+        "privileges": {
+          "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+          "user": "all"
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Vnets.pm delete with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "delete",
         "/cluster/sdn/vnets/{vnet}"
@@ -155456,7 +155647,35 @@
               "additionalProperties": false,
               "properties": {
                 "lock-token": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "env"
+                      ],
+                      "properties": {
+                        "env": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file"
+                      ],
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  ],
+                  "x-secret": true
                 },
                 "vnet": {
                   "type": "string",
@@ -155466,7 +155685,8 @@
                 }
               },
               "required": [
-                "vnet"
+                "vnet",
+                "lock-token"
               ],
               "dependencies": {}
             }
@@ -155761,12 +155981,99 @@
       "id": "OP-PUT-bd6b001c5b",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "update sdn vnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets",
+            "id": "vnet",
+            "types": {
+              "vnet": {
+                "inputs": [
+                  "zone",
+                  "tag",
+                  "alias",
+                  "vlanaware"
+                ],
+                "required": [
+                  "zone"
+                ]
+              }
+            },
+            "stored": {
+              "type": "vnet"
+            },
+            "generated": [
+              "mac"
+            ],
+            "parent": {
+              "collection": "/cluster/sdn/zones",
+              "input": "zone",
+              "types": [
+                "simple",
+                "vlan"
+              ]
+            },
+            "guestGate": [
+              "zone",
+              "tag"
+            ],
+            "refusals": [
+              "modified-configuration",
+              "zone-change-has-subnets",
+              "vlanaware-has-subnets",
+              "tag-in-use",
+              "tag-refused"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "lock-token",
+          "zone",
+          "tag",
+          "alias",
+          "vlanaware",
+          "delete"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputPatterns": {
+          "zone": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])",
+          "delete": "^(?:tag|alias|vlanaware)(?:,(?:tag|alias|vlanaware))*$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          }
+        ],
+        "reason": "Confirmed update of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef and the staged file digest read by the tool, refused while a visible guest has a NIC on the VNet when the VNet is deleted or its zone or tag changes. Port isolation, VNet firewall and VNet IP routes are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+        },
+        "privileges": {
+          "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+          "user": "all"
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Vnets.pm update with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "put",
         "/cluster/sdn/vnets/{vnet}"
@@ -155786,23 +156093,48 @@
                 "alias": {
                   "type": "string",
                   "maxLength": 256,
-                  "not": {},
-                  "x-untranslated": "Perl pattern"
+                  "pattern": "^(?:[ (-_a-z]{0,256})$"
                 },
                 "delete": {
                   "type": "string",
                   "maxLength": 4096,
-                  "pattern": "^[A-Za-z][A-Za-z0-9._-]*(?:[,; ][A-Za-z][A-Za-z0-9._-]*)*$"
-                },
-                "digest": {
-                  "type": "string",
-                  "maxLength": 64
-                },
-                "isolate-ports": {
-                  "type": "boolean"
+                  "pattern": "^[A-Za-z][A-Za-z0-9._-]*(?:[,; ][A-Za-z][A-Za-z0-9._-]*)*$",
+                  "allOf": [
+                    {
+                      "pattern": "^(?:tag|alias|vlanaware)(?:,(?:tag|alias|vlanaware))*$(?![\\s\\S])"
+                    }
+                  ]
                 },
                 "lock-token": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "env"
+                      ],
+                      "properties": {
+                        "env": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file"
+                      ],
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  ],
+                  "x-secret": true
                 },
                 "tag": {
                   "type": "integer",
@@ -155819,11 +156151,17 @@
                   "pattern": "^(?:[a-zA-Z][a-zA-Z0-9]*[a-zA-Z0-9])$"
                 },
                 "zone": {
-                  "type": "string"
+                  "type": "string",
+                  "allOf": [
+                    {
+                      "pattern": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])"
+                    }
+                  ]
                 }
               },
               "required": [
-                "vnet"
+                "vnet",
+                "lock-token"
               ],
               "dependencies": {}
             }
@@ -159022,6 +159360,9 @@
             },
             "lists": [
               "nodes"
+            ],
+            "refusals": [
+              "zone-exists"
             ]
           }
         },
@@ -159319,6 +159660,9 @@
             },
             "lists": [
               "nodes"
+            ],
+            "refusals": [
+              "zone-in-use"
             ]
           }
         },
@@ -160126,6 +160470,9 @@
             },
             "lists": [
               "nodes"
+            ],
+            "refusals": [
+              "modified-configuration"
             ]
           }
         },

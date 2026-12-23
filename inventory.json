@@ -1820,12 +1820,89 @@
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "write",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "stateBinding": {
+              "kind": "sdn",
+              "lockToken": "require",
+              "lockError": "delete sdn vnet object failed",
+              "object": {
+                "collection": "/cluster/sdn/vnets",
+                "id": "vnet",
+                "types": {
+                  "vnet": {
+                    "inputs": [
+                      "zone",
+                      "tag",
+                      "alias",
+                      "vlanaware"
+                    ],
+                    "required": [
+                      "zone"
+                    ]
+                  }
+                },
+                "stored": {
+                  "type": "vnet"
+                },
+                "generated": [
+                  "mac"
+                ],
+                "parent": {
+                  "collection": "/cluster/sdn/zones",
+                  "input": "zone",
+                  "types": [
+                    "simple",
+                    "vlan"
+                  ]
+                },
+                "guestGate": [
+                  "zone",
+                  "tag"
+                ],
+                "refusals": [
+                  "vnet-has-subnets"
+                ]
+              }
+            },
+            "allowedInputs": [
+              "vnet",
+              "lock-token"
+            ],
+            "requiredInputs": [
+              "vnet",
+              "lock-token"
+            ],
+            "sensitiveInputs": [
+              "lock-token"
+            ],
+            "confirmationWarnings": [
+              {
+                "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+              },
+              {
+                "message": "VNET DELETION: explicitly confirm the selected VNet. Proxmox refuses it while the VNet has subnets, including ones this account cannot see."
+              }
+            ],
+            "reason": "Confirmed delete of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef, refused while a visible guest has a NIC on the VNet when the VNet is deleted or its zone or tag changes. Port isolation, VNet firewall and VNet IP routes are refused.",
+            "reconciliation": {
+              "kind": "none",
+              "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+            },
+            "privileges": {
+              "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+              "user": "all"
+            },
+            "response": {
+              "type": "null"
+            },
+            "source": "Pinned pve-network API2/Network/SDN/Vnets.pm delete with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
           },
           "contract": "dist/contracts.json#/contracts/886"
         }
@@ -1989,6 +2066,9 @@
                 },
                 "lists": [
                   "nodes"
+                ],
+                "refusals": [
+                  "zone-in-use"
                 ]
               }
             },
@@ -18475,12 +18555,104 @@
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "write",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "stateBinding": {
+              "kind": "sdn",
+              "lockToken": "require",
+              "lockError": "create sdn vnet object failed",
+              "object": {
+                "collection": "/cluster/sdn/vnets",
+                "id": "vnet",
+                "types": {
+                  "vnet": {
+                    "inputs": [
+                      "zone",
+                      "tag",
+                      "alias",
+                      "vlanaware"
+                    ],
+                    "required": [
+                      "zone"
+                    ]
+                  }
+                },
+                "stored": {
+                  "type": "vnet"
+                },
+                "generated": [
+                  "mac"
+                ],
+                "parent": {
+                  "collection": "/cluster/sdn/zones",
+                  "input": "zone",
+                  "types": [
+                    "simple",
+                    "vlan"
+                  ]
+                },
+                "guestGate": [
+                  "zone",
+                  "tag"
+                ],
+                "refusals": [
+                  "vnet-exists",
+                  "tag-in-use",
+                  "tag-refused"
+                ]
+              }
+            },
+            "allowedInputs": [
+              "vnet",
+              "lock-token",
+              "zone",
+              "tag",
+              "alias",
+              "vlanaware"
+            ],
+            "requiredInputs": [
+              "vnet",
+              "lock-token",
+              "zone"
+            ],
+            "sensitiveInputs": [
+              "lock-token"
+            ],
+            "inputPatterns": {
+              "zone": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])"
+            },
+            "confirmationWarnings": [
+              {
+                "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+              },
+              {
+                "message": "HIDDEN VNET: a VNet this account cannot see may already use this ID or this tag in the zone. Proxmox then refuses the create and nothing changes."
+              }
+            ],
+            "reason": "Confirmed create of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef. Port isolation, VNet firewall and VNet IP routes are refused.",
+            "reconciliation": {
+              "kind": "none",
+              "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+            },
+            "privileges": {
+              "check": [
+                "perm",
+                "/sdn/zones/{zone}",
+                [
+                  "SDN.Allocate"
+                ]
+              ]
+            },
+            "response": {
+              "type": "null"
+            },
+            "source": "Pinned pve-network API2/Network/SDN/Vnets.pm create with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
           },
           "contract": "dist/contracts.json#/contracts/885"
         }
@@ -18644,6 +18816,9 @@
                 },
                 "lists": [
                   "nodes"
+                ],
+                "refusals": [
+                  "zone-exists"
                 ]
               }
             },
@@ -29386,12 +29561,99 @@
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "write",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "stateBinding": {
+              "kind": "sdn",
+              "lockToken": "require",
+              "lockError": "update sdn vnet object failed",
+              "object": {
+                "collection": "/cluster/sdn/vnets",
+                "id": "vnet",
+                "types": {
+                  "vnet": {
+                    "inputs": [
+                      "zone",
+                      "tag",
+                      "alias",
+                      "vlanaware"
+                    ],
+                    "required": [
+                      "zone"
+                    ]
+                  }
+                },
+                "stored": {
+                  "type": "vnet"
+                },
+                "generated": [
+                  "mac"
+                ],
+                "parent": {
+                  "collection": "/cluster/sdn/zones",
+                  "input": "zone",
+                  "types": [
+                    "simple",
+                    "vlan"
+                  ]
+                },
+                "guestGate": [
+                  "zone",
+                  "tag"
+                ],
+                "refusals": [
+                  "modified-configuration",
+                  "zone-change-has-subnets",
+                  "vlanaware-has-subnets",
+                  "tag-in-use",
+                  "tag-refused"
+                ]
+              }
+            },
+            "allowedInputs": [
+              "vnet",
+              "lock-token",
+              "zone",
+              "tag",
+              "alias",
+              "vlanaware",
+              "delete"
+            ],
+            "requiredInputs": [
+              "vnet",
+              "lock-token"
+            ],
+            "sensitiveInputs": [
+              "lock-token"
+            ],
+            "inputPatterns": {
+              "zone": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])",
+              "delete": "^(?:tag|alias|vlanaware)(?:,(?:tag|alias|vlanaware))*$(?![\\s\\S])"
+            },
+            "confirmationWarnings": [
+              {
+                "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+              }
+            ],
+            "reason": "Confirmed update of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef and the staged file digest read by the tool, refused while a visible guest has a NIC on the VNet when the VNet is deleted or its zone or tag changes. Port isolation, VNet firewall and VNet IP routes are refused.",
+            "reconciliation": {
+              "kind": "none",
+              "reason": "A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically."
+            },
+            "privileges": {
+              "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+              "user": "all"
+            },
+            "response": {
+              "type": "null"
+            },
+            "source": "Pinned pve-network API2/Network/SDN/Vnets.pm update with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook."
           },
           "contract": "dist/contracts.json#/contracts/888"
         }
@@ -29588,6 +29850,9 @@
                 },
                 "lists": [
                   "nodes"
+                ],
+                "refusals": [
+                  "modified-configuration"
                 ]
               }
             },

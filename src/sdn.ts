@@ -1,6 +1,7 @@
 import { buildPath, selectContract, validateResponse, type Contract, type SdnObject } from './contract.js'
 import type { Credentials } from './credentials.js'
-import { Failure } from './errors.js'
+import { Failure, type LockRefusal } from './errors.js'
+import { guestReferences, type GuestReferences } from './guest-references.js'
 import type { Journal, JournalRecord } from './journal.js'
 import { executeRead } from './transport.js'
 
@@ -16,7 +17,30 @@ export interface SdnPlan {
 type Entry = Record<string, unknown>
 // The private preview of one object edit: the staged entry before and after it, and its visible pending view entry.
 // Every view is permission-filtered, so what this account cannot see stays unknown for every account.
-export interface SdnEdit { before: Entry | null, after: Entry | null, pending: Entry | null, visibility: 'unknown' }
+export interface SdnEdit { before: Entry | null, after: Entry | null, pending: Entry | null, visibility: 'unknown', guests?: GuestReferences }
+
+// The visibility limits of docs/design/sdn-topology.md, word for word and the same for every account.
+export const visibilityLimits = [
+  'The tool is a proxy and respects Proxmox RBAC, so any account may preview, edit, roll back and apply, and Proxmox decides each request.',
+  'Proxmox hides objects this account cannot audit, so the tool\'s checks cover only what the account can see:',
+  'Apply activates all pending SDN changes in the cluster, including changes hidden from this account.',
+  'A forced lock release is not detected, so a change made by someone else in that window may be applied.',
+  'The guest reference check for D5 reads the guests this account can see, which needs `VM.Audit` on `/vms/<vmid>` for QEMU and LXC guests alike.',
+  'A hidden guest that uses the VNet is not found and may lose connectivity.',
+]
+
+// Every refusal listed here is raised before the handler writes the configuration.
+const objectRefusals: Partial<Record<LockRefusal, [code: string, message: string, help: string]>> = {
+  'modified-configuration': ['SDN_CONFIGURATION_CHANGED', 'The staged configuration changed after the preview.', 'Preview the edit again and compare the new plan.'],
+  'zone-exists': ['SDN_OBJECT_EXISTS', 'An object with this ID already exists, possibly one this account cannot see.', 'Choose another ID.'],
+  'vnet-exists': ['SDN_OBJECT_EXISTS', 'An object with this ID already exists, possibly one this account cannot see.', 'Choose another ID.'],
+  'zone-in-use': ['SDN_OBJECT_IN_USE', 'Another SDN object still uses this one, possibly one this account cannot see.', 'Read the pending views privately and remove or move what uses it first.'],
+  'vnet-has-subnets': ['SDN_SUBNETS_EXIST', 'The VNet has subnets, possibly ones this account cannot see, so Proxmox refuses to delete it.', 'Read the subnet view of this VNet privately.'],
+  'zone-change-has-subnets': ['SDN_SUBNETS_EXIST', 'The VNet has subnets, possibly ones this account cannot see, so Proxmox refuses to move it to another zone.', 'Read the subnet view of this VNet privately.'],
+  'vlanaware-has-subnets': ['SDN_SUBNETS_EXIST', 'The VNet has subnets, possibly ones this account cannot see, so Proxmox refuses to make it VLAN-aware.', 'Read the subnet view of this VNet privately.'],
+  'tag-in-use': ['SDN_TAG_IN_USE', 'Another VNet in this zone, possibly one this account cannot see, already uses this tag.', 'Choose another tag.'],
+  'tag-refused': ['SDN_TAG_REFUSED', 'Proxmox refused the tag for the type of this zone.', 'A vlan zone VNet needs a tag from 1 to 4096, and a simple zone VNet takes none.'],
+}
 
 // The subnet view is read once per visible VNet, so a hidden VNet's subnets stay unknown.
 const collections = ['/cluster/sdn/zones', '/cluster/sdn/vnets', '/cluster/sdn/controllers', '/cluster/sdn/fabrics/all',
@@ -77,7 +101,7 @@ export async function prepareSdn(credentials: Credentials, contract: Contract, v
       throw new Failure('SDN_LOCK_NOT_HELD', 'No lock taken in this journal with this token is still held.', 'Take the lock with proxmox-axi create /cluster/sdn/lock, then preview the edit with its token.')
     }
     const plan = await planEdit(credentials, contract, values, binding.object)
-    return { binding: { sdnSession: records, sdnObject: plan.observed }, session, records, plan: plan.edit, warnings: [] }
+    return { binding: { sdnSession: records, sdnObject: plan.observed }, session, records, plan: plan.edit, warnings: plan.edit.guests ? visibilityLimits : [] }
   }
   return { binding: { sdnSession: records }, session, records,
     ...(contract.method === 'DELETE' && contract.path === lockPath ? { note: 'Released, or no lock was held. Proxmox accepts any token when no lock exists, so success does not prove that this token held the lock.' } : {}),
@@ -102,28 +126,50 @@ async function planEdit(credentials: Credentials, contract: Contract, values: Re
   const { digest, ...before } = current ?? {}
   if (contract.method === 'POST' && current) throw new Failure('SDN_OBJECT_EXISTS', 'A visible staged object already uses this ID.', 'Choose another ID, or update the existing object.')
   if (contract.method !== 'POST' && !current) throw new Failure('NOT_FOUND_OR_HIDDEN', 'The object is not in the staged configuration this account can see.', 'Read the pending view privately and select a visible object.')
-  const type = String(contract.method === 'POST' ? values.type : before.type)
+  const type = String(contract.method === 'POST' ? values.type ?? object.stored?.type : before.type)
   const admitted = object.types[type]
   if (!admitted) throw outOfScope()
   const fields = Object.fromEntries(Object.entries(values).filter(([name]) => !['lock-token', 'delete', 'digest'].includes(name)))
   const deleted = typeof values.delete === 'string' ? values.delete.split(',') : []
   if (contract.method === 'PUT' && (Object.keys(fields).some(name => name !== object.id && !admitted.inputs.includes(name)) ||
     deleted.some(name => !admitted.inputs.includes(name) || admitted.required?.includes(name)))) throw outOfScope()
+  const parents = object.parent ? await checkParents(credentials, contract.release, object.parent, [before[object.parent.input], fields[object.parent.input]]) : undefined
+  const gated = object.guestGate && (contract.method === 'DELETE' || (contract.method === 'PUT' &&
+    object.guestGate.some(name => deleted.includes(name) ? Object.hasOwn(before, name) : Object.hasOwn(fields, name) && String(fields[name]) !== String(before[name]))))
+  const guests = gated ? await guestReferences(credentials, contract.release, String(id)) : undefined
+  if (guests?.references.length) {
+    const named = guests.references.slice(0, 20).map(({ type, vmid }) => `${type} ${vmid}`).join(', ')
+    throw new Failure('SDN_GUEST_REFERENCE', `Visible guests have a NIC on this VNet in their current or pending configuration: ${named}${guests.references.length > 20 ? ', and more' : ''}.`,
+      'Move those NICs to another bridge first, because deleting the VNet or changing its zone or tag changes what they reach at the next apply.')
+  }
   if (contract.method === 'PUT') {
     // Proxmox skips its digest check when either digest is empty.
     if (typeof digest !== 'string' || !digest) throw new Failure('INVALID_RESPONSE', 'The staged configuration has no digest.', 'Inspect the staged view and do not edit without the native digest guard.')
     values.digest = digest
   }
-  const after = contract.method === 'DELETE' ? null : contract.method === 'POST' ? fields :
+  const after = contract.method === 'DELETE' ? null : contract.method === 'POST' ? { ...object.stored, ...fields } :
     Object.fromEntries(Object.entries({ ...before, ...fields }).filter(([name]) => !deleted.includes(name)))
-  const edit: SdnEdit = { before: current ? before : null, after, pending: pendingView.find(entry => entry[object.id] === id) ?? null, visibility: 'unknown' }
-  return { edit, observed: { staged, pending: pendingView } }
+  const edit: SdnEdit = { before: current ? before : null, after, pending: pendingView.find(entry => entry[object.id] === id) ?? null, visibility: 'unknown', ...(guests ? { guests } : {}) }
+  return { edit, observed: { staged, pending: pendingView, ...(parents ? { parents } : {}) } }
+}
+
+// The parent must be visible to check its type, so a hidden parent refuses the edit instead of passing it.
+async function checkParents(credentials: Credentials, release: string, parent: NonNullable<SdnObject['parent']>, ids: unknown[]) {
+  const staged = entries(await readView(credentials, parent.collection, {}, release, true))
+  for (const id of new Set(ids.filter(value => value !== undefined))) {
+    const found = staged.find(entry => entry[parent.input] === id)
+    if (!found) throw new Failure('NOT_FOUND_OR_HIDDEN', `The ${parent.input} is not in the staged configuration this account can see, so its type cannot be checked.`, `Select a visible ${parent.input} of type ${parent.types.join(' or ')}.`)
+    if (!parent.types.includes(String(found.type))) throw outOfScope()
+  }
+  return staged
 }
 
 function same(object: SdnObject, expected: Entry, observed: Entry): boolean {
-  // Proxmox stores a list as sorted unique names.
-  const normal = (name: string, value: unknown) => object.lists?.includes(name) ? [...new Set(String(value).split(','))].sort().join(',') : String(value)
-  const keys = (entry: Entry) => Object.keys(entry).filter(name => name !== 'digest').sort()
+  // Proxmox stores a list as sorted unique names, and returns a boolean as 0 or 1.
+  const normal = (name: string, value: unknown) => object.lists?.includes(name) ? [...new Set(String(value).split(','))].sort().join(',') :
+    typeof value === 'boolean' ? String(Number(value)) : String(value)
+  // A field Proxmox adds on its own, such as the MAC address of a simple zone VNet, is compared only when the plan sets it.
+  const keys = (entry: Entry) => Object.keys(entry).filter(name => name !== 'digest' && (Object.hasOwn(expected, name) || !object.generated?.includes(name))).sort()
   return keys(expected).join() === keys(observed).join() && keys(expected).every(name => normal(name, expected[name]) === normal(name, observed[name]))
 }
 
@@ -146,20 +192,12 @@ export function sdnRefusal(contract: Contract, error: unknown, values: Record<st
   const binding = contract.policy.stateBinding
   if (binding?.kind !== 'sdn' || !(error instanceof Failure) || error.lockRefusal?.context !== binding.lockError) return
   const { reason, subject } = error.lockRefusal
-  if (['modified-configuration', 'object-exists', 'object-in-use'].includes(reason)) {
+  const mapped = objectRefusals[reason]
+  if (mapped) {
+    // Only a refusal this operation can raise counts, and one that names an object must name the object that was sent.
     const object = binding.object
-    if (!object || (reason !== 'modified-configuration' && subject !== values[object.id])) return
-    if (reason === 'modified-configuration' && contract.method === 'PUT') {
-      return new Failure('SDN_CONFIGURATION_CHANGED', 'The staged configuration changed after the preview. Nothing was changed.', 'Preview the edit again and compare the new plan.', 1, 500)
-    }
-    if (reason === 'object-exists' && contract.method === 'POST') {
-      return new Failure('SDN_OBJECT_EXISTS', 'An object with this ID already exists, possibly one this account cannot see. Nothing was changed.', 'Choose another ID.', 1, 500)
-    }
-    if (reason === 'object-in-use' && contract.method === 'DELETE') {
-      return new Failure('SDN_OBJECT_IN_USE', 'Another SDN object still uses this one, possibly one this account cannot see. Nothing was changed.',
-        'Read the pending views privately and remove or move what uses it first.', 1, 500)
-    }
-    return
+    if (!object?.refusals.includes(reason) || (subject !== undefined && subject !== values[object.id])) return
+    return new Failure(mapped[0], `${mapped[1]} Nothing was changed.`, mapped[2], 1, 500)
   }
   if (reason === 'pending-changes') {
     if (binding.lockToken !== 'mint') return

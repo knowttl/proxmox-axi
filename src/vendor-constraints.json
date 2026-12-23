@@ -1,6 +1,7 @@
 {
   "unsupportedPatternMarkers": ["(?", "\\p", "\\A", "\\z"],
   "patterns": { "(?^:[A-Za-z][A-Za-z0-9\\.\\-_]+)": "[A-Za-z][A-Za-z0-9._-]+",
+    "(?^i:[\\(\\)-_.\\w\\d\\s]{0,256})": "[ (-_a-z]{0,256}",
     "[A-Za-z][A-Za-z0-9\\-\\_]+": "[A-Za-z][A-Za-z0-9_-]+" },
   "formats": {
     "pve-qm-boot": "^order=[a-z][a-z0-9]*(?:;[a-z][a-z0-9]*)*$",

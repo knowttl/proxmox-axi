@@ -685,6 +685,25 @@
       }
     },
     {
+      "command": "delete /cluster/sdn/vnets/{vnet}",
+      "operationId": "OP-DELETE-f0f3a86ca2",
+      "method": "DELETE",
+      "path": "/cluster/sdn/vnets/{vnet}",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-vnet": "value"
+      }
+    },
+    {
       "command": "delete /cluster/sdn/zones/{zone}",
       "operationId": "OP-DELETE-8dbb8e7f19",
       "method": "DELETE",
@@ -1268,6 +1287,29 @@
         "confirm": "value",
         "session": "value",
         "api-allow-pending": "value"
+      }
+    },
+    {
+      "command": "create /cluster/sdn/vnets",
+      "operationId": "OP-POST-20aa5522d1",
+      "method": "POST",
+      "path": "/cluster/sdn/vnets",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-alias": "value",
+        "api-tag": "value",
+        "api-vlanaware": "value",
+        "api-vnet": "value",
+        "api-zone": "value"
       }
     },
     {
@@ -2847,6 +2889,30 @@
         "api-source": "value",
         "api-sport": "value",
         "api-type": "value"
+      }
+    },
+    {
+      "command": "set /cluster/sdn/vnets/{vnet}",
+      "operationId": "OP-PUT-bd6b001c5b",
+      "method": "PUT",
+      "path": "/cluster/sdn/vnets/{vnet}",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-alias": "value",
+        "api-delete": "value",
+        "api-tag": "value",
+        "api-vlanaware": "value",
+        "api-vnet": "value",
+        "api-zone": "value"
       }
     },
     {

@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, X509Certificate } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Failure } from './errors.js'
+import { Failure, type LockRefusal } from './errors.js'
 import constraints from './vendor-constraints.json' with { type: 'json' }
 import { namedFormatPattern, parameterProperties, propertyFormatPattern } from './property-format.js'
 
@@ -29,6 +29,15 @@ export interface SdnObject {
   id: string
   types: Record<string, { inputs: string[], required?: string[] }>
   lists?: string[]
+  // Fields Proxmox stores on every object of this kind, and fields it may add on its own.
+  stored?: Record<string, string>
+  generated?: string[]
+  // The staged parent the object belongs to, which must be visible and of an admitted type.
+  parent?: { collection: string, input: string, types: string[] }
+  // A delete, or an update that changes or deletes one of these inputs, needs the guest reference gate.
+  guestGate?: string[]
+  // The exact provider refusals that prove this operation changed nothing.
+  refusals: LockRefusal[]
 }
 export interface Contract {
   id: string
