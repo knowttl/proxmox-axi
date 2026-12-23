@@ -341,6 +341,30 @@ test('node network observation answers each question or says why it cannot', asy
     unknownWith(answers.named.bond0.carriesNodeAddress, /not a bridge but has the node address/)
   })
 
+  await t.test('a named interface that is not a bridge stays unknown while the carrier is unknown', async () => {
+    const bond = { iface: 'bond0', type: 'bond', slaves: 'eno1', method: 'static', cidr: `${address}/24` }
+    const hidden = await run({ status: denied, collection: ok([eno('eno1'), bond]) }, ['--api-bridge', 'bond0'])
+    unknownWith(hidden.named.bond0.carriesNodeAddress, /cluster\/status failed with PERMISSION_DENIED/)
+    const twice = await linked([eno('eno1'), bond, plain], ['--api-bridge', 'bond0'])
+    unknownWith(twice.named.bond0.carriesNodeAddress, /More than one interface/)
+    const absent = await run({ status: denied, items: { vmbr9: { status: 400, body: { errors: { iface: 'interface does not exist' } } } } }, ['--api-bridge', 'vmbr9'])
+    assert.deepEqual(absent.named.vmbr9.carriesNodeAddress, known(false))
+  })
+
+  for (const raw of ['vmbr1', '', 'none', 'vmbr0']) await t.test(`a VLAN named after vmbr0 with raw device '${raw}' never clears vmbr0`, async () => {
+    const vlan = { iface: 'vmbr0.10', type: 'vlan', 'vlan-raw-device': raw, method: 'static', cidr: `${address}/24` }
+    const answers = await linked([eno('eno1'), eno('eno2'), offPlain, aware, vlan])
+    if (raw === 'vmbr1') unknownWith(answers.named.vmbr0.carriesNodeAddress, /more than one place/)
+    else assert.deepEqual(answers.named.vmbr0.carriesNodeAddress, known(true))
+  })
+
+  await t.test('bonds nested past the limit are unknown', async () => {
+    const chain = (length: number) => [{ ...eno('eno1'), cidr: `${address}/24` }, ...Array.from({ length }, (_, index) =>
+      ({ iface: `bond${index}`, type: 'bond', slaves: index ? `bond${index - 1}` : 'eno1', method: 'manual' })), { ...offPlain, bridge_ports: `bond${length - 1}` }]
+    assert.deepEqual((await linked(chain(4))).named.vmbr0.carriesNodeAddress, known(true))
+    unknownWith((await linked(chain(5))).named.vmbr0.carriesNodeAddress, /nested 6 or more levels deep/)
+  })
+
   await t.test('a 403 on the collection leaves every network answer unknown', async () => {
     const answers = await run({ collection: denied }, ['--api-bridge', 'vmbr0'])
     for (const answer of [answers.staged, answers.bridges.visible, answers.bridges.complete, answers.nodeAddress.interface, answers.nodeAddress.bridge,

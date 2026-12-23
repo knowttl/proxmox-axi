@@ -100,8 +100,9 @@ function parseIface(row: Row, name: string): Iface {
     up: union([namesOf(`${name} vlan-raw-device`, row['vlan-raw-device']), namesOf(`${name} ovs_bridge`, row.ovs_bridge), known([vlan, alias].filter(parent => parent !== undefined))]) }
   const field = linkFields[type]
   const links = field ? namesOf(`${name} ${field}`, row[field]) : known([])
-  const up = type === 'vlan' ? (row['vlan-raw-device'] !== undefined ? namesOf(`${name} vlan-raw-device`, row['vlan-raw-device']) :
-    vlan ? known([vlan]) : unknown(`${name} names no VLAN parent.`)) :
+  // Proxmox keeps vlan-raw-device beside a parent in the name and drops it on the next write, so both parents count.
+  const parents = union([namesOf(`${name} vlan-raw-device`, row['vlan-raw-device']), known(vlan ? [vlan] : [])])
+  const up = type === 'vlan' ? (parents.status === 'known' && !parents.value.length ? unknown(`${name} names no VLAN parent.`) : parents) :
     type === 'alias' ? (alias ? known([alias]) : unknown(`${name} names no alias parent.`)) :
     ['OVSIntPort', 'OVSPort', 'OVSBond'].includes(type) ? namesOf(`${name} ovs_bridge`, row.ovs_bridge) : known([])
   const flag = row.bridge_vlan_aware
@@ -158,7 +159,8 @@ export async function observeNodeNetwork(credentials: Credentials, node: string,
   for (const [name, { exists, interfaceType, iface }] of resolved) {
     if (exists.status === 'unknown') named[name] = { exists, vlanAware: exists, carriesNodeAddress: exists }
     else if (!iface) named[name] = { exists, ...(interfaceType ? { interfaceType } : {}), vlanAware: known(false),
-      carriesNodeAddress: carrier.ok && carrier.value.name === name ? unknown('This interface is not a bridge but has the node address.') : known(false) }
+      carriesNodeAddress: !interfaceType ? known(false) : !carrier.ok ? unknown(carrier.reason) :
+        carrier.value.name === name ? unknown('This interface is not a bridge but has the node address.') : known(false) }
     else named[name] = { exists, vlanAware: iface.vlanAware, carriesNodeAddress: await carries(name, place, stanzas, lookup) }
   }
   return { node, staged: known(!!collection.value.pendingDiff),
@@ -200,7 +202,7 @@ async function placeOf(start: string, stanzas: Map<string, Iface>, lookup: (name
   const places = new Map<string, Place>()
   const visit = async (name: string, path: string[]): Promise<string | undefined> => {
     if (path.includes(name)) return 'The interfaces around the node address link to each other in a cycle.'
-    if (path.length >= maxDepth) return `The interfaces around the node address are nested more than ${maxDepth} deep.`
+    if (path.length >= maxDepth) return `The interfaces around the node address are nested ${maxDepth} or more levels deep.`
     const iface = stanzas.get(name)
     if (iface?.type === 'unknown') return `${name} is a stanza of type unknown on the path of the node address.`
     if (iface?.up.status === 'unknown') return iface.up.reason

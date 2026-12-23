@@ -33,7 +33,7 @@ A named interface that is not a bridge reports `exists: false` with its `interfa
 Read `exists` first.
 `carriesNodeAddress` answers for bridges only, and it is `unknown` when a named interface that is not a bridge has the node address itself.
 The read follows every link from the interface with the node address to its bridge: bridge and OVS ports, `ovs_bridge`, bond slaves, VLAN parents and alias parents.
-A link to an interface that is not visible, a stanza Proxmox reports as type `unknown` on that path, a cycle or two different places make the answer `unknown`.
+A link to an interface that is not visible, a stanza Proxmox reports as type `unknown` on that path, a cycle, more than five steps to the bridge or two different places make the answer `unknown`.
 An unrelated stanza of type `unknown` changes no answer.
 The list of visible bridges is never proven complete.
 The node address is the IP that the cluster status gives for the resolved node name, which needs `Sys.Audit` on `/`.
