@@ -33,7 +33,7 @@ Route lists, permissions and parameter sets below come from the vendored contrac
 | D2 | Zone types | `simple` and `vlan` only | EVPN, VXLAN, QinQ and Faucet bring controllers, FRR, peers and routing that can cut management paths, and each needs its own review. |
 | D3 | Serialization of SDN edits | Every edit, rollback and apply runs under the SDN global lock, taken by an explicit confirmed `lock` operation that refuses when anything is pending | No lock means any concurrent edit, including ones hidden from the caller, is applied too. The cost is a cluster-wide lock that blocks GUI edits, and a lost lock response that only a forced release can clear. |
 | D4 | Subnets and IPAM | Allow subnets only in zones with no IPAM or the built-in `pve` IPAM, and refuse DHCP and DNS settings | External IPAM plugins change an outside system at edit time, and rollback does not undo that. Refusing subnets entirely is the cheaper option. |
-| D5 | VNet delete and VNet zone or tag change | Refused unless every guest's network settings are visible, using the same criterion as the node network design | Deleting a VNet that guests use disconnects them at the next apply, and the provider does not check guest references. |
+| D5 | VNet delete and VNet zone or tag change | Refused unless every guest's network settings are visible, using the criterion in [Guest visibility](#guest-visibility) | Deleting a VNet that guests use disconnects them at the next apply, and the provider does not check guest references. |
 | D6 | Apply | Build it last, as a separate destructive operation, gated on the lock, a dry-run of every node, an empty node network pending diff on every node and an empty FRR diff | Not building apply leaves activation to the GUI and removes the riskiest operation. If the owner prefers that, phases A and B below still help. |
 | D7 | Rollback and lock release | Admit rollback and token release as explicit confirmed operations, never automatic. Refuse forced release | Forced release can break another session's lock. |
 | D8 | Dependency on issue 71 | VLAN zones need the complete node network observation from issue 71 to check the bridge and management risk on each node | Without it, VLAN zone management risk is reported as `unknown` and VLAN zone apply is refused. |
@@ -50,14 +50,17 @@ All routes below take API tokens, according to the vendored contracts.
 | Zone update | `PUT /cluster/sdn/zones/{zone}` | `SDN.Allocate` on `/sdn/zones/{zone}` | Digest (`API/Zones.pm:484-498`) and lock token | Pending change |
 | Zone delete | `DELETE /cluster/sdn/zones/{zone}` | `SDN.Allocate` on `/sdn/zones/{zone}` | Refused while any VNet uses the zone (`Zones/Plugin.pm:143-152`) | Pending deletion |
 | VNet create | `POST /cluster/sdn/vnets` | `SDN.Allocate` on `/sdn/zones/{zone}` | Lock token | Pending VNet |
-| VNet update | `PUT /cluster/sdn/vnets/{vnet}` | `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` | Digest (`API/Vnets.pm:363-378`), no zone change while subnets exist (`API/Vnets.pm:394-396`) | Pending change |
+| VNet update | `PUT /cluster/sdn/vnets/{vnet}` | `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` | Digest (`API/Vnets.pm:363-378`), no zone change while subnets exist (`API/Vnets.pm:395-397`) | Pending change |
 | VNet delete | `DELETE /cluster/sdn/vnets/{vnet}` | `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` | Refused while subnets exist (`VnetPlugin.pm:99-105`) | Pending deletion |
-| Subnet create, update, delete | `/cluster/sdn/vnets/{vnet}/subnets` | `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` | Digest on update only (`API/Subnets.pm:271-291`) | Pending change, plus an immediate IPAM change (`SubnetPlugin.pm:228-261`, `API/Subnets.pm:366`) |
+| Subnet create | `POST /cluster/sdn/vnets/{vnet}/subnets` | `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` | Lock token | Pending subnet, plus an immediate IPAM change before the configuration write (`SubnetPlugin.pm:228-261`, `API/Subnets.pm:236-239`) |
+| Subnet update | `PUT /cluster/sdn/vnets/{vnet}/subnets/{subnet}` | `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` | Digest (`API/Subnets.pm:271-291`) and lock token | Pending change, plus an immediate IPAM change before the configuration write (`API/Subnets.pm:304-307`) |
+| Subnet delete | `DELETE /cluster/sdn/vnets/{vnet}/subnets/{subnet}` | `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` | Lock token | Pending deletion, plus an immediate IPAM removal before the configuration write (`API/Subnets.pm:366-370`) |
 | Rollback | `POST /cluster/sdn/rollback` | `SDN.Allocate` on `/sdn` | Lock token | Restores pending configuration from running configuration (`API/SDN.pm:249-279`) and leaves IPAM unchanged |
 | Apply | `PUT /cluster/sdn` | `SDN.Allocate` on `/sdn` | Lock token | Commits all pending configuration, then reloads the network on every cluster node (`API/SDN.pm:322-353`) |
 | Dry-run | `GET /cluster/sdn/dry-run` | `Sys.Audit` on `/nodes/{node}` | None | Returns that node's FRR and `interfaces.d/sdn` diffs (`API/SDN.pm:378-445`) |
 
-Reads use `pending=1` or `running=1` on the zone, VNet, subnet, controller, fabric and prefix-list collections.
+In `published-current` these collections accept both `pending` and `running`: `/cluster/sdn/zones`, `/cluster/sdn/vnets`, `/cluster/sdn/vnets/{vnet}/subnets`, `/cluster/sdn/controllers`, `/cluster/sdn/fabrics/all`, `/cluster/sdn/fabrics/fabric`, `/cluster/sdn/fabrics/node`, `/cluster/sdn/prefix-lists` and `/cluster/sdn/route-maps/entries`.
+`/cluster/sdn/route-maps` accepts only `running`, and `/cluster/sdn/fabrics` accepts neither, so the tool never uses those two for pending state.
 Reading one zone requires `SDN.Allocate`, not `SDN.Audit` (`API/Zones.pm:324`), so the tool reads zones from the collection.
 Creates and deletes have no digest, so the lock is their only guard.
 
@@ -65,7 +68,7 @@ Creates and deletes have no digest, so the lock is their only guard.
 
 | Object | Allowed inputs | Refused inputs |
 | --- | --- | --- |
-| Zone | `zone`, `type` of `simple` or `vlan`, `bridge` for `vlan`, `mtu`, `nodes`, `ipam` absent or `pve` | Every DNS, DHCP, controller, fabric, EVPN, VXLAN and QinQ setting |
+| Zone | `zone`, `type` of `simple` or `vlan`, `bridge` for `vlan`, `mtu`, `nodes`, `ipam` absent or `pve` | `vlan-protocol`, which only QinQ uses, `bridge-disable-mac-learning`, and every DNS, DHCP, controller, fabric, EVPN and VXLAN setting |
 | VNet | `vnet`, `zone`, `tag`, `alias`, `vlanaware` | `isolate-ports`, VNet firewall and VNet IP routes |
 | Subnet | `subnet`, `vnet`, `gateway` | `snat`, `dhcp-range`, `dhcp-dns-server`, `dnszoneprefix` |
 
@@ -80,8 +83,9 @@ An update must restate every set field the caller means to keep, and `delete` na
 A successful lock with `allow-pending` off proves that nothing is pending across zones, VNets, subnets, controllers, fabrics, route maps and prefix lists (`API/SDN.pm:163-164`, `SDN.pm:246-270`).
 This holds even for objects the caller cannot see.
 While the token is held, every SDN edit must present it (`SDN.pm:292-312`).
+Every mutating handler under `API2/Network/SDN/`, including route maps, prefix lists, fabrics, controllers, IPAMs and DNS, runs inside that check.
 The pending set at apply time is therefore exactly the tool's own edits, recorded in the journal, unless someone forces a release.
-The tool still reads the visible pending views and refuses apply when they show anything the journal does not explain.
+The tool still reads the pending views listed above, including route-map entries, and refuses apply when they show anything the journal does not explain.
 A force release is detected when the next tokened call fails, and the outcome becomes uncertain.
 
 Apply also activates changes outside the SDN lock:
@@ -97,6 +101,18 @@ Zone and VNet collections drop entries the caller cannot audit (`API/Zones.pm:30
 The native dependency checks run on the full configuration and stay authoritative, so a hidden VNet still blocks a zone delete.
 Their error text may name hidden objects and is delivered privately.
 The cluster node list for apply comes from the cluster status read, and apply is refused if any node's dry-run or network observation fails.
+
+### Guest visibility
+
+D5 needs every guest's network settings, which require `VM.Audit` on `/vms/<vmid>`.
+The proof is `root@pam`, or all of the following:
+
+- `Sys.Audit` on `/access`, so `GET /access/acl` returns every entry.
+- `GET /access/permissions` grants `VM.Audit` for every ACL path at or below `/vms` and for one child path without an entry.
+- No ACL entry on a `/pool/...` path uses the `NoAccess` role, because a pool `NoAccess` overrides regular grants for pool members (`RPCEnvironment.pm:66-80` at pve-access-control `361cd9b`).
+
+Then every guest config is read, and any NIC naming the VNet blocks the change.
+This proof is reasoned from source and not yet tested.
 
 ### Management connectivity risk
 
@@ -141,7 +157,7 @@ The tool never retries and never runs recovery mutations automatically.
 | --- | --- |
 | Lock | Uncertain. A lock may be held with an unknown token. The caller can only wait for an administrator or a separately approved forced release. |
 | Edit | Uncertain. The caller still holds the token and reads the pending views again. |
-| Subnet edit | Uncertain, and IPAM may already differ, because the IPAM change happens before the configuration write (`API/Subnets.pm:236-239`). |
+| Subnet create, update or delete | Uncertain, and IPAM may already differ, because each IPAM change happens before the configuration write (`API/Subnets.pm:236-239`, `304-307`, `366-370`). |
 | Rollback | Uncertain. The caller reads the pending views again. |
 | Apply | Uncertain, whether or not a UPID arrived. The commit may have happened while node reloads are unknown. The caller checks the running configuration and the per-node SDN status reads. |
 
@@ -162,7 +178,7 @@ Each phase is a separate reviewed pull request, and nothing is enabled before it
 
 | Phase | Unit | Boundary | Done when |
 | --- | --- | --- | --- |
-| A | Private SDN reads: zone, VNet, subnet and pending views, and dry-run | `src/operation-policy.json`, a new SDN read module and its guide | Read cases pass and outputs stay private |
+| A | Private SDN reads: every pending view listed above, including route-map entries, and dry-run | `src/operation-policy.json`, a new SDN read module and its guide | Read cases pass and outputs stay private |
 | B1 | Lock and token release with the token as a protected result | `scripts/write-policy.ts`, protected results | Lock and lost-lock cases pass |
 | B2 | Zone create, update and delete for `simple` and `vlan` | write policy, input patterns | Zone valid and invalid cases pass |
 | B3 | VNet create, update and delete, with the guest reference gate | write policy, guest reads | VNet cases pass, including the guest reference refusal |
@@ -179,4 +195,4 @@ Each phase is a separate reviewed pull request, and nothing is enabled before it
 - The contents of `interfaces.d/sdn` that `simple` and `vlan` zones generate, and how a VLAN zone attaches to a non-VLAN-aware bridge.
   The zone plugins were not reviewed.
 - How the built-in `pve` IPAM stores data, and whether an IPAM change can fail partway.
-- Whether guest visibility can be proven without `root@pam`, which is the same open question as in the node network design.
+- The non-root guest visibility proof against a running system.
