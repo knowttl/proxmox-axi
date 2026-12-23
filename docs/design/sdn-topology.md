@@ -14,6 +14,7 @@ Downloaded source was read as data and never executed.
 | `API/SDN.pm` | [pve-network `src/PVE/API2/Network/SDN.pm`](https://github.com/proxmox/pve-network/blob/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/API2/Network/SDN.pm) | `1dd2e3c` |
 | `API/Zones.pm` | [pve-network `src/PVE/API2/Network/SDN/Zones.pm`](https://github.com/proxmox/pve-network/blob/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/API2/Network/SDN/Zones.pm) | `1dd2e3c` |
 | `API/Vnets.pm` | [pve-network `src/PVE/API2/Network/SDN/Vnets.pm`](https://github.com/proxmox/pve-network/blob/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/API2/Network/SDN/Vnets.pm) | `1dd2e3c` |
+| `API/Ips.pm` | [pve-network `src/PVE/API2/Network/SDN/Ips.pm`](https://github.com/proxmox/pve-network/blob/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/API2/Network/SDN/Ips.pm) | `1dd2e3c` |
 | `API/Subnets.pm` | [pve-network `src/PVE/API2/Network/SDN/Subnets.pm`](https://github.com/proxmox/pve-network/blob/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/API2/Network/SDN/Subnets.pm) | `1dd2e3c` |
 | `SDN.pm` | [pve-network `src/PVE/Network/SDN.pm`](https://github.com/proxmox/pve-network/blob/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/Network/SDN.pm) | `1dd2e3c` |
 | `SubnetPlugin.pm`, `VnetPlugin.pm`, `Zones/Plugin.pm` | [pve-network `src/PVE/Network/SDN/`](https://github.com/proxmox/pve-network/tree/1dd2e3cb526ccfcaa650094defb3eee8c6ce7f32/src/PVE/Network/SDN) | `1dd2e3c` |
@@ -33,7 +34,7 @@ Route lists, permissions and parameter sets below come from the vendored contrac
 | D2 | Zone types | `simple` and `vlan` only | EVPN, VXLAN, QinQ and Faucet bring controllers, FRR, peers and routing that can cut management paths, and each needs its own review. |
 | D3 | Serialization of SDN edits | Every edit, rollback and apply runs under the SDN global lock, taken by an explicit confirmed `lock` operation that refuses when anything is pending | No lock means any concurrent edit, including ones hidden from the caller, is applied too. The cost is a cluster-wide lock that blocks GUI edits, and a lost lock response that only a forced release can clear. |
 | D4 | Subnets and IPAM | Allow subnets only in zones with no IPAM or the built-in `pve` IPAM, and refuse DHCP and DNS settings | External IPAM plugins change an outside system at edit time, and rollback does not undo that. Refusing subnets entirely is the cheaper option. |
-| D5 | VNet delete and VNet zone or tag change | Refused unless every guest's network settings are visible, using the criterion in [Guest visibility](#guest-visibility) | Deleting a VNet that guests use disconnects them at the next apply, and the provider does not check guest references. |
+| D5 | VNet delete and VNet zone or tag change | Allowed only for `root@pam`, the one identity whose guest visibility is provable, as reasoned from source and not tested. See [Guest visibility](#guest-visibility) | Deleting a VNet that guests use disconnects them at the next apply, and the provider does not check guest references. A non-root proof would have to evaluate inherited pool roles and needs its own review. |
 | D6 | Apply | Build it last, as a separate destructive operation, gated on the lock, a dry-run of every node, an empty node network pending diff on every node and an empty FRR diff | Not building apply leaves activation to the GUI and removes the riskiest operation. If the owner prefers that, phases A and B below still help. |
 | D7 | Rollback and lock release | Admit rollback and token release as explicit confirmed operations, never automatic. Refuse forced release | Forced release can break another session's lock. |
 | D8 | Dependency on issue 71 | VLAN zones need the complete node network observation from issue 71 to check the bridge and management risk on each node | Without it, VLAN zone management risk is reported as `unknown` and VLAN zone apply is refused. |
@@ -83,7 +84,9 @@ An update must restate every set field the caller means to keep, and `delete` na
 A successful lock with `allow-pending` off proves that nothing is pending across zones, VNets, subnets, controllers, fabrics, route maps and prefix lists (`API/SDN.pm:163-164`, `SDN.pm:246-270`).
 This holds even for objects the caller cannot see.
 While the token is held, every SDN edit must present it (`SDN.pm:292-312`).
-Every mutating handler under `API2/Network/SDN/`, including route maps, prefix lists, fabrics, controllers, IPAMs and DNS, runs inside that check.
+The zone, VNet, subnet, controller, fabric, route-map, prefix-list, IPAM and DNS handlers under `API2/Network/SDN/` all run inside that check.
+The VNet IP handlers do not, and change IPAM directly (`API/Ips.pm:46`, `83`, `125-131`).
+IPAM is not pending configuration, so the proof about the pending set still holds, but IPAM can change while the lock is held.
 The pending set at apply time is therefore exactly the tool's own edits, recorded in the journal, unless someone forces a release.
 The tool still reads the pending views listed above, including route-map entries, and refuses apply when they show anything the journal does not explain.
 A force release is detected when the next tokened call fails, and the outcome becomes uncertain.
@@ -104,15 +107,13 @@ The cluster node list for apply comes from the cluster status read, and apply is
 
 ### Guest visibility
 
-D5 needs every guest's network settings, which require `VM.Audit` on `/vms/<vmid>`.
-The proof is `root@pam`, or all of the following:
-
-- `Sys.Audit` on `/access`, so `GET /access/acl` returns every entry.
-- `GET /access/permissions` grants `VM.Audit` for every ACL path at or below `/vms` and for one child path without an entry.
-- No ACL entry on a `/pool/...` path uses the `NoAccess` role, because a pool `NoAccess` overrides regular grants for pool members (`RPCEnvironment.pm:66-80` at pve-access-control `361cd9b`).
-
-Then every guest config is read, and any NIC naming the VNet blocks the change.
-This proof is reasoned from source and not yet tested.
+D5 needs every guest's network settings, which require `VM.Audit` on `/vms/<vmid>` for QEMU and LXC guests alike.
+Only `root@pam` can prove that, because it bypasses every ACL (`RPCEnvironment.pm:136-142` at pve-access-control `361cd9b`).
+For any other caller, a guest can be hidden by a `NoAccess` role that its pool inherits from `/` or `/pool` (`RPCEnvironment.pm:44-72`, `AccessControl.pm:1833-1893`).
+That role leaves no entry on the pool's own path, and the caller's own permission reads cannot tell it from having no role.
+D5 operations from any other caller are therefore refused.
+With `root@pam`, every guest config is read, and any NIC naming the VNet blocks the change.
+This is reasoned from source and not yet tested.
 
 ### Management connectivity risk
 
@@ -142,7 +143,7 @@ Object IDs stay public metadata, under the existing protected-result rules.
 
 ## Concurrency limits
 
-- The SDN lock serializes SDN edits, rollbacks and applies, but not node network edits or IPAM changes made through other routes.
+- The SDN lock serializes SDN edits, rollbacks and applies, but not node network edits or IPAM changes made through the VNet IP routes or by guests.
 - Any caller with `SDN.Allocate` on `/sdn` can force a release (`API/SDN.pm:204-205`).
 - A reboot of any node runs `pve-sdn-commit`, which commits pending SDN configuration without taking the lock (`pve-sdn-commit:99-122`).
   Staged edits are therefore not inert, and the edit confirmation warning must say so.
@@ -168,7 +169,7 @@ Each operation has independent valid and invalid cases:
 
 - Valid: lock, create, update and delete for each in-scope object, rollback, token release and apply, each with preview and confirmation.
 - Invalid before any request: `legacy-8.2.7`, out-of-scope zone types and inputs, a caller-supplied `lock-token` or `digest`, an operation without a held token, forced release, and batch children.
-- Invalid at preview: pending changes at lock time, a node with a staged network diff, a non-empty FRR diff, a missing node dry-run, an unknown VLAN zone bridge, guest references for a VNet delete, and stale bound reads.
+- Invalid at preview: pending changes at lock time, a node with a staged network diff, a non-empty FRR diff, a missing node dry-run, an unknown VLAN zone bridge, guest references for a VNet delete, a VNet delete or zone or tag change from a caller other than `root@pam`, and stale bound reads.
 - Lost-response cases for every row of the uncertainty table, each showing no retry.
 - Fake payloads come from the vendored schemas, and a new check must fail on a seeded mistake and pass on clean code.
 
@@ -195,4 +196,5 @@ Each phase is a separate reviewed pull request, and nothing is enabled before it
 - The contents of `interfaces.d/sdn` that `simple` and `vlan` zones generate, and how a VLAN zone attaches to a non-VLAN-aware bridge.
   The zone plugins were not reviewed.
 - How the built-in `pve` IPAM stores data, and whether an IPAM change can fail partway.
-- The non-root guest visibility proof against a running system.
+- The `root@pam` guest visibility claim against a running system.
+- A guest visibility proof for callers other than `root@pam`, which would need its own design and review.
