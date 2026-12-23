@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { lstat, open } from 'node:fs/promises'
 import { isAbsolute, sep } from 'node:path'
 import { configurationPath, listProfiles, resolveCredentials, type Credentials } from './credentials.js'
-import { buildPath, hasContract, listContracts, parseParameter, selectContract } from './contract.js'
+import { buildPath, findContract, hasContract, listContracts, parseParameter, selectContract, type Contract } from './contract.js'
 import { parameterProperties } from './property-format.js'
 import { Failure } from './errors.js'
 import { readOperation, doctor, validateFields } from './reads.js'
@@ -234,7 +234,7 @@ export async function main(args: string[]): Promise<void> {
     const isLocal = ['', 'home', 'auth status', 'doctor'].includes(command)
     if (isLocal && Object.keys(options).some(key => !['--config', '--profile', '--format', '--session'].includes(key))) throw usage('Valid local flags: --config, --profile, --format, --session, --help.')
     const contract = authAction ? undefined : ['', 'home', 'doctor'].includes(command) ? selectContract('GET', '/version', release) :
-      isLocal ? undefined : positional.length === 2 ? selectContract(positional[0]!, positional[1]!, release) : undefined
+      isLocal ? undefined : positional.length === 2 ? routeContract(positional[0]!, positional[1]!, release, !!options['--catalogue']) : undefined
     if (!isLocal && !contract && !authAction) throw usage('Select a command from inventory.')
     if (fields && contract && (options['--catalogue'] || contract.path === '/version')) validateFields(contract, fields)
     if (contract?.policy.transport === 'managed' && !transferring) throw usage('This operation requires transfer and a private byte channel.')
@@ -355,6 +355,14 @@ export async function main(args: string[]): Promise<void> {
     output({ error: { code: failure.code, message: failure.message }, help: [failure.next] })
     process.exitCode = failure.exitCode
   }
+}
+
+// Without --catalogue, a route admitted only in published-current is selected there; target detection still refuses legacy nodes.
+function routeContract(method: string, path: string, release: string, explicit: boolean): Contract {
+  const selected = findContract(method, path, release)
+  if (explicit || selected?.callable) return selectContract(method, path, release)
+  const current = findContract(method, path, 'published-current')
+  return current?.callable ? current : selectContract(method, path, release)
 }
 
 function usage(message: string): Failure {

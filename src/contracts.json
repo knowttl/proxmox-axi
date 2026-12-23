@@ -29617,10 +29617,19 @@
       "id": "OP-GET-6ddbde8691",
       "release": "legacy-8.2.7",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN controller view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
       "callable": false,
       "command": [
@@ -29640,19 +29649,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
-                },
-                "type": {
-                  "enum": [
-                    "bgp",
-                    "evpn",
-                    "faucet",
-                    "isis"
-                  ],
-                  "type": "string"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -31495,10 +31494,19 @@
       "id": "OP-GET-12842572b7",
       "release": "legacy-8.2.7",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN VNet view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
       "callable": false,
       "command": [
@@ -31518,10 +31526,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -33737,10 +33744,20 @@
       "id": "OP-GET-565eaa5e06",
       "release": "legacy-8.2.7",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "vnet",
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN subnet view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
       "callable": false,
       "command": [
@@ -33760,10 +33777,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 },
                 "vnet": {
                   "type": "string",
@@ -34424,10 +34440,19 @@
       "id": "OP-GET-001836b324",
       "release": "legacy-8.2.7",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN zone view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
       "callable": false,
       "command": [
@@ -34447,21 +34472,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
-                },
-                "type": {
-                  "enum": [
-                    "evpn",
-                    "faucet",
-                    "qinq",
-                    "simple",
-                    "vlan",
-                    "vxlan"
-                  ],
-                  "type": "string"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -145814,12 +145827,21 @@
       "id": "OP-GET-6ddbde8691",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN controller view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/controllers"
@@ -145837,19 +145859,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
-                },
-                "type": {
-                  "enum": [
-                    "bgp",
-                    "evpn",
-                    "faucet",
-                    "isis"
-                  ],
-                  "type": "string"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -147499,12 +147511,18 @@
       "id": "OP-GET-c4f7b134f0",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "node"
+        ],
+        "reason": "One node's pending SDN FRR and interfaces diffs, computed from the full configuration and delivered privately; it does not apply or reload anything."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/dry-run"
@@ -148074,12 +148092,21 @@
       "id": "OP-GET-f93253ae62",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN fabric and fabric node view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/fabrics/all"
@@ -148097,10 +148124,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -148322,12 +148348,21 @@
       "id": "OP-GET-bdcd6d302d",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN fabric view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/fabrics/fabric"
@@ -148345,10 +148380,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -149681,12 +149715,21 @@
       "id": "OP-GET-1cdaaf3748",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN fabric node view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/fabrics/node"
@@ -149704,10 +149747,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -152287,12 +152329,21 @@
       "id": "OP-GET-b0d5b36325",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN prefix list view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/prefix-lists"
@@ -152310,13 +152361,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
-                },
-                "verbose": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -153755,12 +153802,21 @@
       "id": "OP-GET-bf5de594f5",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN route-map entry view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/route-maps/entries"
@@ -153778,10 +153834,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -155015,12 +155070,21 @@
       "id": "OP-GET-12842572b7",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN VNet view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/vnets"
@@ -155038,10 +155102,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],
@@ -157523,12 +157586,22 @@
       "id": "OP-GET-565eaa5e06",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "vnet",
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN subnet view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/vnets/{vnet}/subnets"
@@ -157546,10 +157619,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 },
                 "vnet": {
                   "type": "string",
@@ -158518,12 +158590,21 @@
       "id": "OP-GET-001836b324",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "read",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "allowedInputs": [
+          "pending"
+        ],
+        "fixedInputs": {
+          "pending": true
+        },
+        "reason": "Pending SDN zone view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "get",
         "/cluster/sdn/zones"
@@ -158541,21 +158622,9 @@
               "additionalProperties": false,
               "properties": {
                 "pending": {
-                  "type": "boolean"
-                },
-                "running": {
-                  "type": "boolean"
-                },
-                "type": {
-                  "enum": [
-                    "evpn",
-                    "faucet",
-                    "qinq",
-                    "simple",
-                    "vlan",
-                    "vxlan"
-                  ],
-                  "type": "string"
+                  "type": "boolean",
+                  "const": true,
+                  "default": true
                 }
               },
               "required": [],

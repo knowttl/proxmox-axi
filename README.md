@@ -241,6 +241,15 @@ The reviewed [network API](https://github.com/proxmox/pve-manager/blob/700a5e0cd
 These are the upstream commits reviewed for that behavior, not the release behind the `published-current` capture.
 The capture predates the network API commit, which adds a line-break pattern to `ovs_options` that the capture lacks, and the shadow-file commit is not a tagged release.
 
+### Pending SDN configuration
+
+This change provides private SDN inspection for `published-current` targets.
+Use `get` on the nine pending views, `/cluster/sdn/zones`, `/cluster/sdn/vnets`, `/cluster/sdn/vnets/{vnet}/subnets`, `/cluster/sdn/controllers`, `/cluster/sdn/fabrics/all`, `/cluster/sdn/fabrics/fabric`, `/cluster/sdn/fabrics/node`, `/cluster/sdn/prefix-lists` and `/cluster/sdn/route-maps/entries`, or on `/cluster/sdn/dry-run` for one node, with the inherited private result pipe.
+Follow the [installed SDN guide](skills/proxmox-axi/references/sdn.md) for permission filtering and size limits.
+Views are always read with `pending` set and report `visibility: unknown`, because the provider drops entries the caller cannot audit.
+A result larger than one private frame is refused with `OUTPUT_LIMIT`.
+SDN lock, zone, VNet and subnet changes, rollback and apply remain refused, including through batches, until their [issue 74](https://github.com/knowttl/proxmox-axi/issues/74) phases land.
+
 ### Guest power control
 
 QEMU and LXC support guest `start`, `shutdown`, `stop`, `reboot`, `suspend` and `resume` through `create '/nodes/{node}/<qemu-or-lxc>/{vmid}/status/<action>'`.

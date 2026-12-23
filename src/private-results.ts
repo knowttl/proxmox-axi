@@ -67,7 +67,7 @@ export class PrivateResults {
 
   async deliver(binding: ResultBinding, payload: unknown): Promise<void> {
     const bytes = Buffer.from(JSON.stringify({ version: 1, binding, payload }))
-    if (bytes.length > 65536) throw deliveryFailure()
+    if (bytes.length > 65536) throw new Failure('OUTPUT_LIMIT', 'Private result exceeds the 65536-byte frame; nothing was delivered.', 'Read a narrower view; private results are never truncated or split.')
     const header = Buffer.alloc(4)
     header.writeUInt32BE(bytes.length)
     const frame = Buffer.concat([header, bytes])
