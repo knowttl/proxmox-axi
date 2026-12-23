@@ -81,7 +81,7 @@ The result of a rollback or apply states that the lock is still held and names t
 A literal value is refused locally before any request, and the resolved token is registered for redaction before anything is printed or journaled.
 `digest` is never a caller input.
 The tool reads it from the observation and binds it in the preview.
-Every zone, VNet and subnet operation requires `lock-token` as well as the inputs in the table.
+Every zone, VNet and subnet write operation requires `lock-token` as well as the inputs in the table.
 An update must restate every set field the caller means to keep, and its `delete` input names only allowed keys.
 Deleting the `tag` of a VNet is a tag change under D5.
 
@@ -120,7 +120,9 @@ An uncertain edit is explained when its target's pending entry matches exactly o
 The apply preview reports which state each uncertain edit resolved to.
 Apply refuses while any uncertain edit is unexplained, and while any pending entry is explained by no journaled edit.
 A `failed` edit explains no pending entry, and a preview that was never confirmed is not an edit record.
-For a create, the state before the edit is no entry, and for a delete, the state after it is an entry marked `deleted`, or no entry when the object was never applied.
+For a create, the state before the edit is no entry, or an entry marked `deleted` when the create reuses the ID of an applied object with a pending delete (`API/Zones.pm:424-430`, `API/Vnets.pm:315-319`).
+After such a create, the entry is marked `changed`, or carries no pending state when it equals the applied object.
+For a delete, the state after the edit is an entry marked `deleted`, or no entry when the object was never applied.
 
 Apply also activates changes outside the SDN lock:
 
@@ -143,7 +145,7 @@ Every pending view result carries `visibility: unknown`, for every account.
 The dry-run is computed from the full configuration for one node, so it is not filtered.
 The native dependency checks run on the full configuration and stay authoritative, so a hidden VNet still blocks a zone delete.
 Their error text may name hidden objects, and `responseFailure` in `src/errors.ts` drops free-form provider text instead of printing it.
-The caller sees the HTTP status, the error code and any permission hint.
+The caller sees the HTTP status, the error code, any permission hint with its path redacted, and field validation hints from a fixed list of reasons.
 The cluster node list for apply comes from the cluster status read, and apply is refused if any node's dry-run or network observation fails.
 
 ### Visibility limits
