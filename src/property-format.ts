@@ -34,6 +34,8 @@ export function namedFormatPattern(name: string): string | undefined {
   if (name === 'pve-firewall-protocol') return '^(?:tcp|udp|icmp|icmpv6)$'
   if (name === 'pve-firewall-interface') return '^[A-Za-z][A-Za-z0-9._-]{1,19}$'
   if (name === 'pve-backup-volume') return backupVolumePattern()
+  // pve-node-list also splits on spaces and semicolons upstream; reviewed SDN zone inputs accept commas only.
+  if (name === 'pve-sdn-node-list') return '^[A-Za-z0-9][A-Za-z0-9.-]*(?:,[A-Za-z0-9][A-Za-z0-9.-]*)*$(?![\\s\\S])'
   if (name === 'pve-backup-vmid-list') return '^[1-9][0-9]{2,8}(?:,[1-9][0-9]{2,8})*$'
   if (name === 'pve-managed-volume') return '^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._:-]*(?:/[A-Za-z0-9][A-Za-z0-9._:-]*)*$'
   if (name === 'openssh-public-keys') return sshKeysPattern(false)

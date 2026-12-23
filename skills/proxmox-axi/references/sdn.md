@@ -56,5 +56,25 @@ First check whether somebody else holds the lock, because a forced release would
 If nobody does, a lock may be held with a token nobody has, and this tool cannot clear it.
 Clearing it then needs a forced `DELETE /cluster/sdn/lock` outside this tool, with `SDN.Allocate` on `/sdn`, followed by a review of every pending view.
 
-Zone, VNet and subnet changes, rollback and apply remain refused, including through batches.
+## SDN zones
+
+Create, update and delete zones of type `simple` or `vlan` only, under a lock this journal took and has not released, for `published-current` targets.
+Every request file names the lock token as a SecretRef, for example `{"zone":"<zone>","type":"simple","lock-token":{"file":"<absolute-protected-token-file>"}}`.
+
+```sh
+proxmox-axi create '/cluster/sdn/zones' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+proxmox-axi set '/cluster/sdn/zones/{zone}' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+proxmox-axi delete '/cluster/sdn/zones/{zone}' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+```
+
+A zone takes `nodes`, `mtu` and `ipam` absent or `pve`, and a `vlan` zone also needs its `bridge`.
+An update sets only the fields it names, and its `delete` input removes `nodes`, `mtu` or `ipam`.
+Other zone types, DNS, DHCP, controller and fabric settings, `vlan-protocol`, `bridge-disable-mac-learning` and a supplied `digest` are refused.
+The preview delivers privately the staged zone before and after the edit and its pending view entry, and binds them with the staged file digest.
+The confirmation repeats those reads and refuses any change.
+A staged edit is not inert, because a reboot of any node commits all pending SDN configuration without the lock.
+`SDN_LOCK_NOT_HELD` means this journal has no unreleased lock for the token, and `SDN_LOCK_TOKEN_REJECTED` means Proxmox found that the token does not hold the lock.
+A lost answer, any other provider error and a staged zone that differs from the plan afterwards are uncertain and never retried.
+
+VNet and subnet changes, rollback and apply remain refused, including through batches.
 Do not bypass a refusal or infer that inspection makes a later change or apply safe.

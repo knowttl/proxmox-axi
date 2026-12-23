@@ -251,7 +251,8 @@ A result larger than one private frame is refused with `OUTPUT_LIMIT`.
 The SDN global lock is taken with `create /cluster/sdn/lock` and released with `delete /cluster/sdn/lock`, each with a preview and an exact confirmation, for `published-current` targets only.
 The lock is taken with `allow-pending` fixed to false, and its token is delivered only on the private result pipe and given back as a `lock-token` SecretRef.
 Forced release is refused.
-Zone, VNet and subnet changes, rollback and apply remain refused, including through batches, until their [issue 74](https://github.com/knowttl/proxmox-axi/issues/74) phases land.
+Zones of type `simple` and `vlan` are created, updated and deleted under that lock, each with a private preview and an exact confirmation, as the [installed SDN guide](skills/proxmox-axi/references/sdn.md) describes.
+VNet and subnet changes, rollback and apply remain refused, including through batches, until their [issue 74](https://github.com/knowttl/proxmox-axi/issues/74) phases land.
 
 ### Guest power control
 

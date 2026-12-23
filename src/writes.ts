@@ -7,7 +7,7 @@ import { Failure } from './errors.js'
 import { Journal, publicChildren, reconciliationValue, type JournalRecord } from './journal.js'
 import { resultBinding } from './private-results.js'
 import { prepareRules, verifyRules } from './firewall-rules.js'
-import { documentedPrivilege, lockSession, prepareSdn, sdnRefusal } from './sdn.js'
+import { documentedPrivilege, lockSession, prepareSdn, sdnRefusal, verifySdn } from './sdn.js'
 
 interface Invocation {
   contract: Contract
@@ -37,6 +37,9 @@ async function invocation(credentials: Credentials, contract: Contract, input: R
   if (depth > 0 && contract.policy.stateBinding) throw new Failure('CONTRACT_UNRESOLVED', 'State-bound operations cannot be changed in execute batches.', 'Preview and confirm each operation independently.')
   if (depth > 0 && contract.policy.transport !== 'json') throw new Failure('INVALID_INPUT', 'Batch children cannot open byte transports.', 'Execute each transfer separately through its managed channel.', 2)
   if (++budget.count > 64 || depth > 4) throw new Failure('INVALID_INPUT', 'Batch exceeds 64 total operations or four nesting levels.', 'Use a smaller reviewed batch.', 2)
+  if (contract.policy.stateBinding?.kind === 'sdn' && contract.policy.stateBinding.object && Object.hasOwn(input, 'digest')) {
+    throw new Failure('INVALID_INPUT', 'The SDN digest is read from the observation, never supplied.', 'Remove digest and preview again.', 2)
+  }
   const values = { ...contract.policy.fixedInputs, ...input }
   if (contract.policy.requiredInputs?.some(name => !Object.hasOwn(values, name))) throw new Failure('INVALID_INPUT', 'A required reviewed input is missing.', 'Inspect the invocation schema and supply every required input.', 2)
   for (const [name, value] of Object.entries(contract.policy.fixedInputs ?? {})) {
@@ -140,7 +143,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     buildPath(selectContract('GET', '/nodes/{node}/version', 'published-current'), { node: values.node }) : '/api2/json/version')
   if (!/^(8|9)\./.test(version.version!)) throw new Failure('CAPABILITY_UNSUPPORTED', 'Writes are disabled on an unknown major.', 'Review the target catalogue before enabling writes.')
   const release = version.version!.startsWith('8.') ? 'legacy-8.2.7' : 'published-current'
-  if (!findContract(initial.method, initial.path, release)) throw new Failure('CAPABILITY_UNSUPPORTED', 'Operation is absent from the detected target release.', `Inspect proxmox-axi schema ${initial.method.toLowerCase()} ${initial.path}`)
+  if (!findContract(initial.method, initial.path, release) || (initial.policy.releases && !initial.policy.releases.includes(release))) throw new Failure('CAPABILITY_UNSUPPORTED', 'Operation is absent from the detected target release.', `Inspect proxmox-axi schema ${initial.method.toLowerCase()} ${initial.path}`)
   if (release !== initial.release) call = await invocation(credentials, selectContract(initial.method, initial.path, release), values)
   checkPaths(call, credentials.results)
   const rules = await prepareRules(credentials, call.contract, call.values)
@@ -149,7 +152,10 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     call.revisions.push({ orderedRules: rules.before, ...(rules.referencedGroup ? { referencedGroup: rules.referencedGroup } : {}) })
   }
   const sdn = await prepareSdn(credentials, call.contract, call.values, journal)
-  if (sdn) call.revisions.push(sdn.binding)
+  if (sdn) {
+    call.wire = buildPath(call.contract, call.values)
+    call.revisions.push(sdn.binding)
+  }
   const fingerprint = binding()
   if (options.preview) {
     if (options.confirmation) throw new Failure('INVALID_INPUT', 'Preview cannot consume confirmation.', 'Choose preview or execution.', 2)
@@ -167,10 +173,11 @@ export async function writeOperation(credentials: Credentials, initial: Contract
         { before: rules.before, after: rules.after, nonAtomicCreate: call.contract.method === 'POST', ...(rules.referencedGroup ? { referencedGroup: rules.referencedGroup } : {}) })
       if (rules.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: rules.warnings })
     }
+    if (sdn?.plan) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), sdn.plan)
     if (sdn?.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: sdn.warnings })
     return { status: 'preview', id, operation: record.operation, confirmation: `${id}.${fingerprint}`,
       expiresInSeconds: 300, reconciliation: record.reconciliation, children: publicChildren(record.children),
-      ...(rules ? { privatePlan: true } : {}), ...(sdn?.records ? { session: sdn.records } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
+      ...(rules || sdn?.plan ? { privatePlan: true } : {}), ...(sdn?.records ? { session: sdn.records } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
   }
   const [id, approval, extra] = (options.confirmation ?? '').split('.')
   if (!id || !approval || extra) throw new Failure('CONFIRMATION_REQUIRED', 'Execution requires an exact preview confirmation.', 'Run the same command with --preview first.')
@@ -205,6 +212,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     if (privateResult(call)) registerResults(call, data, credentials.results)
     if (!options.transport || data !== null) validateOperationResponse(data, call.contract)
     if (rules) await verifyRules(credentials, call.contract, call.values, rules)
+    if (sdn?.plan) await verifySdn(credentials, call.contract, call.values, sdn.plan)
     outcome = resultStatus(call, data, credentials.results)
     if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, data as string)
     if (privateResult(call) && !options.transport) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), data)

@@ -173,7 +173,8 @@ test('SDN lock and token release through the packaged CLI', async t => {
     const refused = await command('create', lock, {}, ['--preview'])
     assert.equal(refused.value.error.code, 'SDN_PENDING')
     fake.visiblePending = 'values-only'
-    assert.equal((await command('create', lock, {}, ['--preview'])).value.error.code, 'SDN_PENDING')
+    const valuesOnly = await command('create', lock, {}, ['--preview'])
+    assert.equal(valuesOnly.value.error?.code, 'SDN_PENDING', JSON.stringify(valuesOnly.value))
     fake.visiblePending = false
     const preview = await command('create', lock, {}, ['--preview'])
     fake.visiblePending = true

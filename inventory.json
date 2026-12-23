@@ -1952,12 +1952,83 @@
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "write",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "stateBinding": {
+              "kind": "sdn",
+              "lockToken": "require",
+              "lockError": "delete sdn zone object failed",
+              "object": {
+                "collection": "/cluster/sdn/zones",
+                "id": "zone",
+                "types": {
+                  "simple": {
+                    "inputs": [
+                      "nodes",
+                      "mtu",
+                      "ipam"
+                    ]
+                  },
+                  "vlan": {
+                    "inputs": [
+                      "bridge",
+                      "nodes",
+                      "mtu",
+                      "ipam"
+                    ],
+                    "required": [
+                      "bridge"
+                    ]
+                  }
+                },
+                "lists": [
+                  "nodes"
+                ]
+              }
+            },
+            "allowedInputs": [
+              "zone",
+              "lock-token"
+            ],
+            "requiredInputs": [
+              "zone",
+              "lock-token"
+            ],
+            "sensitiveInputs": [
+              "lock-token"
+            ],
+            "confirmationWarnings": [
+              {
+                "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+              },
+              {
+                "message": "ZONE DELETION: explicitly confirm the selected zone. Proxmox refuses it while any VNet, including one this account cannot see, uses the zone."
+              }
+            ],
+            "reason": "Confirmed delete of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+            "reconciliation": {
+              "kind": "none",
+              "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+            },
+            "privileges": {
+              "check": [
+                "perm",
+                "/sdn/zones/{zone}",
+                [
+                  "SDN.Allocate"
+                ]
+              ]
+            },
+            "response": {
+              "type": "null"
+            },
+            "source": "Pinned pve-network API2/Network/SDN/Zones.pm delete with lock_sdn_config, and the simple and vlan zone plugin options."
           },
           "contract": "dist/contracts.json#/contracts/907"
         }
@@ -18536,12 +18607,111 @@
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "write",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "stateBinding": {
+              "kind": "sdn",
+              "lockToken": "require",
+              "lockError": "create sdn zone object failed",
+              "object": {
+                "collection": "/cluster/sdn/zones",
+                "id": "zone",
+                "types": {
+                  "simple": {
+                    "inputs": [
+                      "nodes",
+                      "mtu",
+                      "ipam"
+                    ]
+                  },
+                  "vlan": {
+                    "inputs": [
+                      "bridge",
+                      "nodes",
+                      "mtu",
+                      "ipam"
+                    ],
+                    "required": [
+                      "bridge"
+                    ]
+                  }
+                },
+                "lists": [
+                  "nodes"
+                ]
+              }
+            },
+            "allowedInputs": [
+              "zone",
+              "lock-token",
+              "type",
+              "bridge",
+              "nodes",
+              "mtu",
+              "ipam"
+            ],
+            "requiredInputs": [
+              "zone",
+              "lock-token"
+            ],
+            "sensitiveInputs": [
+              "lock-token"
+            ],
+            "inputFormats": {
+              "nodes": "pve-sdn-node-list"
+            },
+            "inputPatterns": {
+              "bridge": "^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])",
+              "ipam": "^pve$(?![\\s\\S])",
+              "type": "^(?:simple|vlan)$(?![\\s\\S])"
+            },
+            "inputCases": [
+              {
+                "requiredValues": {
+                  "type": "simple"
+                },
+                "forbiddenInputs": [
+                  "bridge"
+                ]
+              },
+              {
+                "requiredValues": {
+                  "type": "vlan"
+                },
+                "requiredInputs": [
+                  "bridge"
+                ]
+              }
+            ],
+            "confirmationWarnings": [
+              {
+                "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+              }
+            ],
+            "reason": "Confirmed create of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+            "reconciliation": {
+              "kind": "none",
+              "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+            },
+            "privileges": {
+              "check": [
+                "perm",
+                "/sdn/zones",
+                [
+                  "SDN.Allocate"
+                ]
+              ]
+            },
+            "response": {
+              "type": "null"
+            },
+            "source": "Pinned pve-network API2/Network/SDN/Zones.pm create with lock_sdn_config, and the simple and vlan zone plugin options."
           },
           "contract": "dist/contracts.json#/contracts/906"
         }
@@ -29378,12 +29548,94 @@
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "write",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "stateBinding": {
+              "kind": "sdn",
+              "lockToken": "require",
+              "lockError": "update sdn zone object failed",
+              "object": {
+                "collection": "/cluster/sdn/zones",
+                "id": "zone",
+                "types": {
+                  "simple": {
+                    "inputs": [
+                      "nodes",
+                      "mtu",
+                      "ipam"
+                    ]
+                  },
+                  "vlan": {
+                    "inputs": [
+                      "bridge",
+                      "nodes",
+                      "mtu",
+                      "ipam"
+                    ],
+                    "required": [
+                      "bridge"
+                    ]
+                  }
+                },
+                "lists": [
+                  "nodes"
+                ]
+              }
+            },
+            "allowedInputs": [
+              "zone",
+              "lock-token",
+              "bridge",
+              "nodes",
+              "mtu",
+              "ipam",
+              "delete",
+              "digest"
+            ],
+            "requiredInputs": [
+              "zone",
+              "lock-token"
+            ],
+            "sensitiveInputs": [
+              "lock-token"
+            ],
+            "inputFormats": {
+              "nodes": "pve-sdn-node-list"
+            },
+            "inputPatterns": {
+              "bridge": "^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])",
+              "ipam": "^pve$(?![\\s\\S])",
+              "delete": "^(?:nodes|mtu|ipam)(?:,(?:nodes|mtu|ipam))*$(?![\\s\\S])"
+            },
+            "confirmationWarnings": [
+              {
+                "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+              }
+            ],
+            "reason": "Confirmed update of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef and the staged file digest read by the tool. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+            "reconciliation": {
+              "kind": "none",
+              "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+            },
+            "privileges": {
+              "check": [
+                "perm",
+                "/sdn/zones/{zone}",
+                [
+                  "SDN.Allocate"
+                ]
+              ]
+            },
+            "response": {
+              "type": "null"
+            },
+            "source": "Pinned pve-network API2/Network/SDN/Zones.pm update with lock_sdn_config, and the simple and vlan zone plugin options."
           },
           "contract": "dist/contracts.json#/contracts/909"
         }
