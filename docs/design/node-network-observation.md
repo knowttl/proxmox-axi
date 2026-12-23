@@ -113,15 +113,15 @@ Otherwise it is `incomplete` with private reasons, and every mutation on N is re
 2. Bridge visibility is proven.
    Either the authenticated identity is `root@pam`, or every bridge path grants `SDN.Audit` or `SDN.Use`.
    A non-root caller proves the second case in three steps.
-   - Hold `Sys.Audit` on `/access`.
+   - Hold `Sys.Audit` on `/access`, established by `GET /access/permissions` with `path=/access` and not by a successful ACL read, since every user may read the filtered list.
      `GET /access/acl` is open to every user and is otherwise filtered to paths the caller may modify, but with that privilege it returns every entry (`ACL.pm:39-43`, `74`, `85`).
-   - Take every ACL path at or below `/sdn/zones/localnetwork` from that list.
-   - Query `GET /access/permissions` with `path` set to each of those paths and to one child path that has no entry.
+   - Take every ACL path that equals `/sdn/zones/localnetwork` or starts with `/sdn/zones/localnetwork/` from that list, so that a sibling such as `/sdn/zones/localnetwork2` never matches.
+   - Query `GET /access/permissions` with `path`, URL encoded, set to each of those paths and to one direct child path, `/sdn/zones/localnetwork/<unused>`, that has no entry.
      The single-path form evaluates any path (`RPCEnvironment.pm:136-176`, `AccessControl.pm:1793-1901`), unlike the whole-tree form, which omits paths without privileges (`RPCEnvironment.pm:279-286`).
      A bridge without its own entry inherits from its parent, so the child path covers every unlisted bridge.
    Every queried path must grant one of the two privileges.
    This proof is reasoned from source and not yet tested against a fake or a capture.
-   An ACL change after the check is not detected.
+   The ACL, permission and network reads are separate requests, so an ACL or bridge change between them, or after them, is not detected.
 3. Every bridge referenced by another interface, for example as a VLAN parent, appears in the collection.
 4. The node's installed `libpve-common-perl` version, read from `GET /nodes/{node}/apt/versions` with `Sys.Audit`, has a reviewed serializer pin.
 5. The native pending diff is absent.
@@ -130,7 +130,7 @@ Otherwise it is `incomplete` with private reasons, and every mutation on N is re
 Sourced files and top-level lines stay `unknown` in every observation.
 The tool never reports them as absent.
 Creating an interface whose name matches an SDN VNet or fabric interface listed by the collection with `type=include_sdn` is refused.
-That list is access filtered (`Network.pm:432`), so a hidden VNet with the same name is not caught.
+That list is access filtered for VNets and fabrics (`Network.pm:432`, `456-467`), so a hidden VNet or fabric interface with the same name is not caught.
 
 The observation command is read-only and private, and it is worth building before any mutation.
 It returns the model, the completeness verdict and its reasons through the private result channel.
