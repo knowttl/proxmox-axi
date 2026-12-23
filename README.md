@@ -248,7 +248,10 @@ Use `get` on the nine pending views, `/cluster/sdn/zones`, `/cluster/sdn/vnets`,
 Follow the [installed SDN guide](skills/proxmox-axi/references/sdn.md) for permission filtering and size limits.
 Views are always read with `pending` set and report `visibility: unknown`, because the provider drops entries the caller cannot audit.
 A result larger than one private frame is refused with `OUTPUT_LIMIT`.
-SDN lock, zone, VNet and subnet changes, rollback and apply remain refused, including through batches, until their [issue 74](https://github.com/knowttl/proxmox-axi/issues/74) phases land.
+The SDN global lock is taken with `create /cluster/sdn/lock` and released with `delete /cluster/sdn/lock`, each with a preview and an exact confirmation, for `published-current` targets only.
+The lock is taken with `allow-pending` fixed to false, and its token is delivered only on the private result pipe and given back as a `lock-token` SecretRef.
+Forced release is refused.
+Zone, VNet and subnet changes, rollback and apply remain refused, including through batches, until their [issue 74](https://github.com/knowttl/proxmox-axi/issues/74) phases land.
 
 ### Guest power control
 

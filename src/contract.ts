@@ -30,6 +30,7 @@ export interface Contract {
   release: string
   callable: boolean
   allowtoken?: number
+  permissions?: { check?: unknown, description?: unknown }
   description: string
   parameters: VendorSchema
   returns: VendorSchema
@@ -38,7 +39,7 @@ export interface Contract {
     inputCases?: { requiredInputs?: string[], forbiddenInputs?: string[], requiredValues?: Record<string, string | number | boolean>, inputPatterns?: Record<string, string> }[],
     fixedInputs?: Record<string, string | number | boolean>, reconciliation?: { kind: string, path?: string, reason: string },
     confirmationWarnings?: { message: string, when?: { input: string, values: (string | number | boolean)[] } }[],
-    stateBinding?: { kind: 'firewall-rules', path: string } }
+    stateBinding?: { kind: 'firewall-rules', path: string } | { kind: 'sdn', lockToken: 'mint' | 'require', lockError: string } }
   invocation: unknown
 }
 const contractsDir = fileURLToPath(new URL('./contracts', import.meta.url))

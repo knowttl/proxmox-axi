@@ -152153,12 +152153,51 @@
       "id": "OP-DELETE-643ace2bcf",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "could not release lock"
+        },
+        "allowedInputs": [
+          "lock-token"
+        ],
+        "requiredInputs": [
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "confirmationWarnings": [
+          {
+            "message": "SDN LOCK RELEASE: anyone with SDN.Allocate on /sdn can edit the pending SDN configuration once the lock is gone."
+          }
+        ],
+        "reason": "Confirmed token release of the SDN global lock with the token as a SecretRef. Forced release is refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost or refused release may leave the lock held. Never retry automatically. Preview the release again with the same token SecretRef."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network SDN.pm lock and release_lock, and Network/SDN.pm global lock token handling."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "delete",
         "/cluster/sdn/lock"
@@ -152175,14 +152214,41 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "force": {
-                  "type": "boolean"
-                },
                 "lock-token": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "env"
+                      ],
+                      "properties": {
+                        "env": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file"
+                      ],
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  ],
+                  "x-secret": true
                 }
               },
-              "required": [],
+              "required": [
+                "lock-token"
+              ],
               "dependencies": {}
             }
           },
@@ -152235,12 +152301,54 @@
       "id": "OP-POST-c1fe2911ce",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "mint",
+          "lockError": "could not acquire lock for SDN config"
+        },
+        "allowedInputs": [
+          "allow-pending"
+        ],
+        "fixedInputs": {
+          "allow-pending": false
+        },
+        "confirmationWarnings": [
+          {
+            "message": "SDN LOCK: blocks every other SDN edit in the cluster, including GUI edits, until this token is released."
+          },
+          {
+            "message": "The lock token is delivered only on the private result pipe. Store it in a protected file, because every later SDN change and the release need it."
+          },
+          {
+            "message": "LOST RESPONSE: first check whether somebody else holds the lock. If nobody does, a lock may be held with a token nobody has, and only a forced release outside this tool clears it."
+          }
+        ],
+        "reason": "Confirmed SDN global lock with allow-pending fixed to false, so the provider refuses while anything is pending. The token is a protected result delivered only privately.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost lock response may leave a lock whose token nobody holds. Never retry. First check whether somebody else holds the lock, because a forced release would break their session. Only if nobody does, clearing it needs a forced DELETE /cluster/sdn/lock with SDN.Allocate on /sdn outside this tool, then a review of every pending view."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "string"
+        },
+        "source": "Pinned pve-network SDN.pm lock and release_lock, and Network/SDN.pm global lock token handling."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "post",
         "/cluster/sdn/lock"
@@ -152258,7 +152366,9 @@
               "additionalProperties": false,
               "properties": {
                 "allow-pending": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "const": false,
+                  "default": false
                 }
               },
               "required": [],

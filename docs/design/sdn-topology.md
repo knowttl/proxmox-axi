@@ -145,7 +145,7 @@ Every pending view result carries `visibility: unknown`, for every account.
 The dry-run is computed from the full configuration for one node, so it is not filtered.
 The native dependency checks run on the full configuration and stay authoritative, so a hidden VNet still blocks a zone delete.
 Their error text may name hidden objects, and `responseFailure` in `src/errors.ts` drops free-form provider text instead of printing it.
-The caller sees the HTTP status, the error code, any permission hint with its path redacted, and field validation hints from a fixed list of reasons.
+The caller sees the HTTP status, the error code, any permission hint with its path redacted unless it is `/`, and field validation hints from a fixed list of reasons.
 The cluster node list for apply comes from the cluster status read, and apply is refused if any node's dry-run or network observation fails.
 
 ### Visibility limits
@@ -202,6 +202,7 @@ These follow from `src/writes.ts`, `src/private-results.ts` and `src/journal.ts`
   For the lock operation, the whole string result is registered as a secret before it is validated, journaled or delivered.
 - Batch-child refusal and the early private-channel check run only for operations with `stateBinding`.
   Giving every SDN operation `stateBinding: { kind: 'sdn' }` keeps them out of batches and checks the private channel before any request.
+  A batch cannot reach `/cluster/sdn/lock` or any other `/cluster` route anyway, because batch children are node-relative paths under `/nodes/{node}/`, so this check is a second barrier.
 - There is no preparation or re-check hook beyond the direct `prepareRules` and `verifyRules` calls for `firewall-rules`.
   SDN adds a sibling module with `prepareSdn` and `verifySdn`, called beside them and selected by `stateBinding.kind`.
   Phase B1 widens the `stateBinding` type in `src/contract.ts`, and the existing `firewall-rules` calls then run only for their own kind.
@@ -218,6 +219,7 @@ These follow from `src/writes.ts`, `src/private-results.ts` and `src/journal.ts`
 
 Zone, VNet and subnet configurations, pending views and dry-run diffs are private and use the existing private result channel.
 Free-form provider error text is dropped by `src/errors.ts` and reaches neither channel.
+A permission hint keeps its privilege, and its path is redacted unless it is `/`.
 The lock token is a protected result, because whoever holds it can edit and apply.
 Later operations take it through a SecretRef, and it never enters the journal or ordinary output.
 Object IDs stay public metadata, under the existing protected-result rules.
@@ -237,9 +239,27 @@ Object IDs stay public metadata, under the existing protected-result rules.
 
 The tool never retries and never runs recovery mutations automatically.
 
+### Provider refusals
+
+`lock_sdn_config` in `SDN.pm` dies with `invalid lock token provided!` before it runs the operation, and the lock handler dies with `configuration has pending changes` before it creates a token (`API/SDN.pm:161-170`).
+Each handler adds its own prefix, such as `could not acquire lock for SDN config: ` or `could not release lock: `, and Perl appends ` at <file> line <n>.`.
+The message reaches the JSON `message` with its trailing newline, and its first line becomes the HTTP 500 status line.
+The tool matches only this exact shape with the prefix of the operation it sent, records the operation as `failed`, and prints its own fixed message:
+
+| Refusal | Code | Meaning |
+| --- | --- | --- |
+| Lock, invalid token | `SDN_LOCK_HELD` | Another session holds the lock and nothing changed. Wait for its holder or find out who it is. |
+| Lock, pending changes | `SDN_PENDING` | Changes are pending, possibly hidden from this account, and nothing changed. |
+| Release or later edit, invalid token | `SDN_LOCK_TOKEN_REJECTED` | The token does not hold the lock and nothing changed. |
+
+Every other HTTP 500, a timeout and a broken connection stay uncertain.
+When no lock is held, `lock_sdn_config` accepts any token, so a successful release does not prove that its token held the lock, and the result says so.
+
+### Lost responses
+
 | Lost response | Outcome and next step |
 | --- | --- |
-| Lock | Uncertain. A lock may be held with a token nobody has. The tool cannot clear it, because it refuses forced release. The operator must, outside the tool, send `DELETE /cluster/sdn/lock` with `force=1`, which needs `SDN.Allocate` on `/sdn`. Before that, they check with every other possible lock holder, because a forced release also breaks a lock someone else holds. Afterwards they review every pending view, because the lock no longer protects anything. A new lock taken with `allow-pending` off then proves that nothing is pending in the cluster, hidden entries included. |
+| Lock | Uncertain. First check with every other possible lock holder, because a forced release would break their session. If nobody holds it, a lock may be held with a token nobody has. The tool cannot clear it, because it refuses forced release. The operator must, outside the tool, send `DELETE /cluster/sdn/lock` with `force=1`, which needs `SDN.Allocate` on `/sdn`. Afterwards they review every pending view, because the lock no longer protects anything. A new lock taken with `allow-pending` off then proves that nothing is pending in the cluster, hidden entries included. |
 | Edit | Uncertain. The caller still holds the token and reads the pending views again. Apply refuses until those views explain the edit. |
 | Subnet create, update or delete | Uncertain, and IPAM may already differ, because each IPAM change happens before the configuration write (`API/Subnets.pm:236-239`, `304-307`, `366-370`). |
 | Rollback | Uncertain. The caller reads the pending views again. The lock is still held either way. |
