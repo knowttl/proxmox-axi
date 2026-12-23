@@ -1,7 +1,12 @@
 import type { IncomingMessage } from 'node:http'
 import type { PrivateResults } from './private-results.js'
 
+export type LockRefusal = 'invalid-lock-token' | 'pending-changes'
+
 export class Failure extends Error {
+  // Set only from an exact provider refusal; the provider text itself is never kept or printed.
+  lockRefusal?: { context: string, reason: LockRefusal }
+
   constructor(readonly code: string, message: string, readonly next: string, readonly exitCode = 1, readonly httpStatus?: number) {
     super(message)
   }
@@ -14,8 +19,18 @@ export function httpFailure(status: number, operation: 'Request' | 'Transfer'): 
         'Check the configured identity and its permission for the selected operation.', 1, status)
 }
 
+// pve-network lock_sdn_config dies before running the operation, and the lock handler dies before creating a token.
+// Perl appends the source location, the JSON message keeps its newline and the status line keeps only the first line.
+function lockRefusal(status: number, message: unknown): Failure['lockRefusal'] {
+  if (status !== 500 || typeof message !== 'string') return
+  const match = /^([A-Za-z][A-Za-z ]{0,79}): (?:(invalid lock token provided!) at \/usr\/share\/perl5\/PVE\/Network\/SDN\.pm|(configuration has pending changes) at \/usr\/share\/perl5\/PVE\/API2\/Network\/SDN\.pm) line [0-9]{1,6}\.\n?$/.exec(message)
+  if (match) return { context: match[1]!, reason: match[2] ? 'invalid-lock-token' : 'pending-changes' }
+}
+
 export async function responseFailure(response: IncomingMessage, operation: 'Request' | 'Transfer', results: PrivateResults): Promise<Failure> {
   const failure = httpFailure(response.statusCode ?? 0, operation)
+  const refusal = lockRefusal(response.statusCode ?? 0, response.statusMessage)
+  if (refusal) failure.lockRefusal = refusal
   const chunks: Buffer[] = []
   let bytes = 0
   try {
@@ -29,6 +44,11 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     results.registerMinted(body)
     const { message: bodyMessage, errors } = body as { message?: unknown, errors?: unknown }
     const message = typeof bodyMessage === 'string' ? bodyMessage : response.statusMessage?.slice(0, 1024)
+    if (typeof bodyMessage === 'string') {
+      const refusal = lockRefusal(response.statusCode ?? 0, bodyMessage)
+      if (refusal) failure.lockRefusal = refusal
+      else delete failure.lockRefusal
+    }
     const hints: string[] = []
     if (typeof message === 'string') {
       const permission = /^Permission check failed \(([^,\r\n]+), ((?:VM|Sys|Pool|Datastore|Permissions|SDN|User|Realm|Group|Mapping)\.[A-Za-z]{1,48})\)$/.exec(message)

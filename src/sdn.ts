@@ -9,12 +9,14 @@ export interface SdnPlan {
   session?: string
   records?: Pick<JournalRecord, 'id' | 'operation' | 'status'>[]
   warnings: string[]
+  note?: string
 }
 
 // The subnet view is read once per visible VNet, so a hidden VNet's subnets stay unknown.
 const collections = ['/cluster/sdn/zones', '/cluster/sdn/vnets', '/cluster/sdn/controllers', '/cluster/sdn/fabrics/all',
   '/cluster/sdn/fabrics/fabric', '/cluster/sdn/fabrics/node', '/cluster/sdn/prefix-lists', '/cluster/sdn/route-maps/entries']
 const subnets = '/cluster/sdn/vnets/{vnet}/subnets'
+const lockPath = '/cluster/sdn/lock'
 
 export function lockSession(journal: Journal, token: string): string {
   return journal.fingerprint({ sdnLockToken: token })
@@ -56,8 +58,23 @@ export async function prepareSdn(credentials: Credentials, contract: Contract, v
   }
   const session = lockSession(journal, String(values['lock-token']))
   const records = (await journal.session(session)).filter(record => record.status !== 'preview').map(({ id, operation, status }) => ({ id, operation, status }))
-  const lock = selectContract('POST', '/cluster/sdn/lock', contract.release).id
+  const lock = selectContract('POST', lockPath, contract.release).id
   return { binding: { sdnSession: records }, session, records,
+    ...(contract.method === 'DELETE' && contract.path === lockPath ? { note: 'Released, or no lock was held. Proxmox accepts any token when no lock exists, so success does not prove that this token held the lock.' } : {}),
     warnings: records.some(record => record.operation === lock && record.status === 'success') ? [] :
       ['NO RECORDED LOCK: no successful lock in this journal returned this token. Proxmox decides whether it is valid, and a refused token leaves the outcome uncertain.'] }
+}
+
+// Each refusal comes from a check that runs before the provider changes anything, so the request is known not to be applied.
+export function sdnRefusal(contract: Contract, error: unknown): Failure | undefined {
+  const binding = contract.policy.stateBinding
+  if (binding?.kind !== 'sdn' || !(error instanceof Failure) || error.lockRefusal?.context !== binding.lockError) return
+  if (error.lockRefusal.reason === 'pending-changes') {
+    if (binding.lockToken !== 'mint') return
+    return new Failure('SDN_PENDING', 'Proxmox refused the lock because SDN changes are pending, possibly including changes this account cannot see. Nothing was changed.',
+      `Read the pending views privately with get on ${[...collections.slice(0, 2), subnets, ...collections.slice(2)].join(', ')}.`, 1, 500)
+  }
+  return binding.lockToken === 'mint' ?
+    new Failure('SDN_LOCK_HELD', 'Another session holds the SDN lock. Nothing was changed.', 'Wait for its holder to release the lock, or find out who holds it, before previewing the lock again.', 1, 500) :
+    new Failure('SDN_LOCK_TOKEN_REJECTED', 'This token does not hold the SDN lock. Nothing was changed or released.', 'Use the token of the current lock, or find out who holds it.', 1, 500)
 }

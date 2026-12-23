@@ -23850,7 +23850,8 @@
         ],
         "stateBinding": {
           "kind": "sdn",
-          "lockToken": "require"
+          "lockToken": "require",
+          "lockError": "could not release lock"
         },
         "allowedInputs": [
           "lock-token"
@@ -23918,7 +23919,8 @@
         ],
         "stateBinding": {
           "kind": "sdn",
-          "lockToken": "mint"
+          "lockToken": "mint",
+          "lockError": "could not acquire lock for SDN config"
         },
         "allowedInputs": [
           "allow-pending"
@@ -23934,13 +23936,13 @@
             "message": "The lock token is delivered only on the private result pipe. Store it in a protected file, because every later SDN change and the release need it."
           },
           {
-            "message": "LOST RESPONSE: a lock may then be held with a token nobody has. This tool refuses forced release, so only a forced release outside it, agreed with every other possible lock holder, clears it."
+            "message": "LOST RESPONSE: first check whether somebody else holds the lock. If nobody does, a lock may be held with a token nobody has, and only a forced release outside this tool clears it."
           }
         ],
         "reason": "Confirmed SDN global lock with allow-pending fixed to false, so the provider refuses while anything is pending. The token is a protected result delivered only privately.",
         "reconciliation": {
           "kind": "none",
-          "reason": "A lost lock response may leave a lock whose token nobody holds. Never retry. Clearing it needs a forced DELETE /cluster/sdn/lock with SDN.Allocate on /sdn outside this tool, after checking with every other possible lock holder, then a review of every pending view."
+          "reason": "A lost lock response may leave a lock whose token nobody holds. Never retry. First check whether somebody else holds the lock, because a forced release would break their session. Only if nobody does, clearing it needs a forced DELETE /cluster/sdn/lock with SDN.Allocate on /sdn outside this tool, then a review of every pending view."
         },
         "privileges": {
           "check": [

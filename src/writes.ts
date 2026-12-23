@@ -7,7 +7,7 @@ import { Failure } from './errors.js'
 import { Journal, publicChildren, reconciliationValue, type JournalRecord } from './journal.js'
 import { resultBinding } from './private-results.js'
 import { prepareRules, verifyRules } from './firewall-rules.js'
-import { documentedPrivilege, lockSession, prepareSdn } from './sdn.js'
+import { documentedPrivilege, lockSession, prepareSdn, sdnRefusal } from './sdn.js'
 
 interface Invocation {
   contract: Contract
@@ -209,7 +209,12 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, data as string)
     if (privateResult(call) && !options.transport) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), data)
   } catch (error) {
-    // Authentication, permission and validation refusals prove this request was not applied.
+    // Authentication, permission, validation and exact SDN lock refusals prove this request was not applied.
+    const refusal = sdnRefusal(call.contract, error)
+    if (refusal) {
+      await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
+      throw refusal
+    }
     if (error instanceof Failure && [400, 401, 403].includes(error.httpStatus ?? 0)) {
       await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
       const privilege = error.httpStatus === 403 && call.contract.policy.stateBinding?.kind === 'sdn' ? documentedPrivilege(call.contract) : undefined
@@ -225,7 +230,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
   if (saved.status === 'failed' || saved.status === 'uncertain') process.exitCode = 1
   return { id, status: saved.status, ...(transfer ? { transfer } : {}), ...(saved.upid ? { node: saved.node, upid: saved.upid } : {}), children: publicChildren(saved.children),
     ...(call.contract.method === 'GET' && !privateResult(call) ? { data: credentials.results.sanitize(data) } : {}),
-    reconciliation: saved.reconciliation, help: saved.upid ? [taskCommand('status'), taskCommand('wait')] : [] }
+    ...(sdn?.note ? { note: sdn.note } : {}), reconciliation: saved.reconciliation, help: saved.upid ? [taskCommand('status'), taskCommand('wait')] : [] }
 }
 
 function checkPaths(call: Invocation, results: Credentials['results']): void {

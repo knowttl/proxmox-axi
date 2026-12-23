@@ -39,8 +39,11 @@ proxmox-axi delete '/cluster/sdn/lock' --body-file '<absolute-protected-request-
 ```
 
 The lock preview reads every pending view and refuses with `SDN_PENDING` when a visible entry is pending.
-The lock is always requested with `allow-pending` false, so Proxmox also refuses it when a pending change is hidden from this account.
-Proxmox reports that refusal like any other failure, so the outcome is recorded as uncertain.
+The lock is always requested with `allow-pending` false, so Proxmox also refuses it with `SDN_PENDING` when a pending change is hidden from this account.
+A lock that another session holds fails with `SDN_LOCK_HELD`, and nothing is changed.
+Wait for its holder or find out who it is.
+A release whose token does not hold the lock fails with `SDN_LOCK_TOKEN_REJECTED`, and nothing is released.
+When no lock is held, Proxmox accepts any token, so a successful release does not prove that its token held the lock.
 The confirmed lock delivers its token as the private result payload and never prints or journals it.
 Store the token in a protected file at once, because every later SDN change and the release need it.
 The release request file names it only as a SecretRef, for example `{"lock-token":{"file":"<absolute-protected-token-file>"}}`.
@@ -49,8 +52,9 @@ The release preview lists the journaled operations taken with the same token, an
 Forced release and `allow-pending` true are refused.
 
 A lost lock response is uncertain and never retried.
-A lock may then be held with a token nobody has, and this tool cannot clear it.
-Clearing it needs a forced `DELETE /cluster/sdn/lock` outside this tool, with `SDN.Allocate` on `/sdn`, after checking with every other possible lock holder, followed by a review of every pending view.
+First check whether somebody else holds the lock, because a forced release would break their session.
+If nobody does, a lock may be held with a token nobody has, and this tool cannot clear it.
+Clearing it then needs a forced `DELETE /cluster/sdn/lock` outside this tool, with `SDN.Allocate` on `/sdn`, followed by a review of every pending view.
 
 Zone, VNet and subnet changes, rollback and apply remain refused, including through batches.
 Do not bypass a refusal or infer that inspection makes a later change or apply safe.
