@@ -30,6 +30,11 @@ Treat `unknown` as a refusal to rely on the answer, never as absent or false.
 A bridge hidden from this account is `unknown` unless the per-interface read shows it.
 A named bridge is absent only when the per-interface read answers HTTP 400 with `interface does not exist`.
 A named interface that is not a bridge reports `exists: false` with its `interfaceType`.
+Read `exists` first.
+`carriesNodeAddress` answers for bridges only, and it is `unknown` when a named interface that is not a bridge has the node address itself.
+The read follows every link from the interface with the node address to its bridge: bridge and OVS ports, `ovs_bridge`, bond slaves, VLAN parents and alias parents.
+A link to an interface that is not visible, a stanza Proxmox reports as type `unknown` on that path, a cycle or two different places make the answer `unknown`.
+An unrelated stanza of type `unknown` changes no answer.
 The list of visible bridges is never proven complete.
 The node address is the IP that the cluster status gives for the resolved node name, which needs `Sys.Audit` on `/`.
 With a separate cluster network it is not the SSH, API or web address.

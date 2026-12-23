@@ -2,6 +2,9 @@ import type { IncomingMessage } from 'node:http'
 import type { PrivateResults } from './private-results.js'
 
 export class Failure extends Error {
+  // Set only from the exact pve-manager reply that the named interface is absent from the parsed file.
+  interfaceMissing?: true
+
   constructor(readonly code: string, message: string, readonly next: string, readonly exitCode = 1, readonly httpStatus?: number) {
     super(message)
   }
@@ -28,6 +31,8 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     if (!body || typeof body !== 'object' || Array.isArray(body)) return failure
     results.registerMinted(body)
     const { message: bodyMessage, errors } = body as { message?: unknown, errors?: unknown }
+    if (response.statusCode === 400 && errors && typeof errors === 'object' && !Array.isArray(errors) &&
+      Object.keys(errors).length === 1 && (errors as Record<string, unknown>).iface === 'interface does not exist') failure.interfaceMissing = true
     const message = typeof bodyMessage === 'string' ? bodyMessage : response.statusMessage?.slice(0, 1024)
     const hints: string[] = []
     if (typeof message === 'string') {
@@ -37,7 +42,7 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     if (errors && typeof errors === 'object' && !Array.isArray(errors)) {
       for (const [field, detail] of Object.entries(errors).slice(0, 8)) {
         if (/^[a-z][a-z0-9_-]{0,63}$/i.test(field) && typeof detail === 'string') {
-          const reason = /^(interface does not exist|invalid format|value does not match the regex pattern|property is not defined in schema|parameter is required|missing required parameter|type check \([a-z]+\) failed)(?:\s*[-:.].*)?$/i.exec(detail)
+          const reason = /^(invalid format|value does not match the regex pattern|property is not defined in schema|parameter is required|missing required parameter|type check \([a-z]+\) failed)(?:\s*[-:.].*)?$/i.exec(detail)
           if (reason) hints.push(`${field}: ${reason[1]}`)
         }
       }
