@@ -1,10 +1,11 @@
 import type { AddressInfo } from 'node:net'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:https'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import test from 'node:test'
+import { promisify } from 'node:util'
 
 test('reported read failures through the native CLI', async t => {
   const scratch = await mkdtemp(join(process.cwd(), '.retest-cli-'))
@@ -51,6 +52,14 @@ test('reported read failures through the native CLI', async t => {
     assert.equal(stderr, '')
     return { code, output, payload }
   }
+  await t.test('the home view shortens only a leading home directory', async () => {
+    const root = process.cwd(), executable = join(root, 'bin', 'proxmox-axi.mjs')
+    for (const [home, bin] of [[root, `~${executable.slice(root.length)}`], [`/${basename(root)}`, executable], [root.slice(0, -1), executable], ['/', executable], ['', executable]] as const) {
+      const { stdout } = await promisify(execFile)(process.execPath, ['bin/proxmox-axi.mjs', 'home', '--config', config, '--format', 'json'],
+        { env: { ...environment, RETEST_TOKEN: 'synthetic', XDG_CONFIG_HOME: scratch, XDG_STATE_HOME: scratch, XDG_CACHE_HOME: scratch, HOME: home, USERPROFILE: home } })
+      assert.equal(JSON.parse(stdout).bin, bin, `HOME=${home}`)
+    }
+  })
   const node = ['--api-node', 'node-a'], guest = [...node, '--api-vmid', '100']
 
   for (const family of ['qemu', 'lxc']) {

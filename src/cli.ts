@@ -2,7 +2,7 @@ import { encode } from '@toon-format/toon'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { lstat, open } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, sep } from 'node:path'
 import { configurationPath, listProfiles, resolveCredentials, type Credentials } from './credentials.js'
 import { buildPath, hasContract, listContracts, parseParameter, selectContract } from './contract.js'
 import { parameterProperties } from './property-format.js'
@@ -345,7 +345,8 @@ export async function main(args: string[]): Promise<void> {
       const safeData = presentRead({ ...result, data: credentials.results.sanitize(result.data),
         ...(result.compatibility ? { compatibility: { ...result.compatibility, version: credentials.results.redact(result.compatibility.version) } } : {}) },
         selected.path, { limit, full: !!options['--full'], ...(fields ? { fields } : {}), next }) as Record<string, unknown>
-      output({ ...(['', 'home'].includes(command) ? { bin: fileURLToPath(new URL('../bin/proxmox-axi.mjs', import.meta.url)).replace(homedir(), '~'),
+      const executable = fileURLToPath(new URL('../bin/proxmox-axi.mjs', import.meta.url)), home = homedir()
+      output({ ...(['', 'home'].includes(command) ? { bin: home && executable.startsWith(`${home}${sep}`) ? `~${executable.slice(home.length)}` : executable,
         description: 'Read Proxmox VE inventory and task information.', help: ['proxmox-axi ls', 'proxmox-axi doctor', 'proxmox-axi inventory'] } : {}),
         ...(selected.path === '/version' ? { version: safeData.data, compatibility: safeData.compatibility } : safeData), credential: credentials.diagnostics })
     }
