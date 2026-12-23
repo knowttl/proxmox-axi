@@ -81,7 +81,9 @@ The result of a rollback or apply states that the lock is still held and names t
 A literal value is refused locally before any request, and the resolved token is registered for redaction before anything is printed or journaled.
 `digest` is never a caller input.
 The tool reads it from the observation and binds it in the preview.
-An update must restate every set field the caller means to keep, and `delete` names only allowed keys.
+Every zone, VNet and subnet operation requires `lock-token` as well as the inputs in the table.
+An update must restate every set field the caller means to keep, and its `delete` input names only allowed keys.
+Deleting the `tag` of a VNet is a tag change under D5.
 
 ## Observation
 
@@ -117,6 +119,8 @@ For apply, every edit record in the session must be `success`, `failed`, or `unc
 An uncertain edit is explained when its target's pending entry matches exactly one of the two states bound in its preview: the observed state before the edit, or the intended state after it.
 The apply preview reports which state each uncertain edit resolved to.
 Apply refuses while any uncertain edit is unexplained, and while any pending entry is explained by no journaled edit.
+A `failed` edit explains no pending entry, and a preview that was never confirmed is not an edit record.
+For a create, the state before the edit is no entry, and for a delete, the state after it is an entry marked `deleted`, or no entry when the object was never applied.
 
 Apply also activates changes outside the SDN lock:
 
@@ -133,12 +137,13 @@ Every pending view is permission-filtered, so absence from a list is never treat
 - Zones and VNets drop entries the caller cannot audit (`API/Zones.pm:302-304`, `API/Vnets.pm:190-194`).
 - Subnets are listed per VNet and the request fails unless the caller can audit that VNet (`API/Subnets.pm:47-56`, `97`), so a hidden VNet's subnets cannot be read at all.
 - Controllers, fabrics, fabric nodes, prefix lists and route-map entries drop entries in the same way (`API/Controllers.pm:197`, `API/Fabrics.pm:152`, `163-164`, `API/Fabrics/Fabric.pm:84`, `API/Fabrics/Node.pm:100-101`, `API/PrefixLists.pm:94-100`, `API/RouteMaps/RouteMapEntries.pm:88-90`).
-  Fabric nodes are also dropped without `Sys.Audit` on the node.
+  Fabric nodes are also dropped without `Sys.Audit` or `Sys.Modify` on the node.
 
 Every pending view result carries `visibility: unknown`, for every account.
 The dry-run is computed from the full configuration for one node, so it is not filtered.
 The native dependency checks run on the full configuration and stay authoritative, so a hidden VNet still blocks a zone delete.
-Their error text may name hidden objects and is delivered privately.
+Their error text may name hidden objects, and `responseFailure` in `src/errors.ts` drops free-form provider text instead of printing it.
+The caller sees the HTTP status, the error code and any permission hint.
 The cluster node list for apply comes from the cluster status read, and apply is refused if any node's dry-run or network observation fails.
 
 ### Visibility limits
@@ -197,6 +202,7 @@ These follow from `src/writes.ts`, `src/private-results.ts` and `src/journal.ts`
   Giving every SDN operation `stateBinding: { kind: 'sdn' }` keeps them out of batches and checks the private channel before any request.
 - There is no preparation or re-check hook beyond the direct `prepareRules` and `verifyRules` calls for `firewall-rules`.
   SDN adds a sibling module with `prepareSdn` and `verifySdn`, called beside them and selected by `stateBinding.kind`.
+  Phase B1 widens the `stateBinding` type in `src/contract.ts`, and the existing `firewall-rules` calls then run only for their own kind.
   It runs the bound reads and the session check.
   A general hook registry is not worth it for two callers.
 - A 403 is already recorded as failed and not retried, but its error names only the privilege from the provider message.
@@ -208,7 +214,8 @@ These follow from `src/writes.ts`, `src/private-results.ts` and `src/journal.ts`
 
 ## Protected output
 
-Zone, VNet and subnet configurations, pending views, dry-run diffs and provider error text are private and use the existing private result channel.
+Zone, VNet and subnet configurations, pending views and dry-run diffs are private and use the existing private result channel.
+Free-form provider error text is dropped by `src/errors.ts` and reaches neither channel.
 The lock token is a protected result, because whoever holds it can edit and apply.
 Later operations take it through a SecretRef, and it never enters the journal or ordinary output.
 Object IDs stay public metadata, under the existing protected-result rules.
@@ -230,7 +237,7 @@ The tool never retries and never runs recovery mutations automatically.
 
 | Lost response | Outcome and next step |
 | --- | --- |
-| Lock | Uncertain. A lock may be held with a token nobody has. The tool cannot clear it, because it refuses forced release. The operator must, outside the tool, send `DELETE /cluster/sdn/lock` with `force=1`, which needs `SDN.Allocate` on `/sdn`. Before that, they check with every other possible lock holder, because a forced release also breaks a lock someone else holds. Afterwards they review every pending view, because the lock no longer protects anything. |
+| Lock | Uncertain. A lock may be held with a token nobody has. The tool cannot clear it, because it refuses forced release. The operator must, outside the tool, send `DELETE /cluster/sdn/lock` with `force=1`, which needs `SDN.Allocate` on `/sdn`. Before that, they check with every other possible lock holder, because a forced release also breaks a lock someone else holds. Afterwards they review every pending view, because the lock no longer protects anything. A new lock taken with `allow-pending` off then proves that nothing is pending in the cluster, hidden entries included. |
 | Edit | Uncertain. The caller still holds the token and reads the pending views again. Apply refuses until those views explain the edit. |
 | Subnet create, update or delete | Uncertain, and IPAM may already differ, because each IPAM change happens before the configuration write (`API/Subnets.pm:236-239`, `304-307`, `366-370`). |
 | Rollback | Uncertain. The caller reads the pending views again. The lock is still held either way. |
