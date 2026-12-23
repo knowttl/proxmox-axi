@@ -80,9 +80,12 @@ The result of a rollback or apply states that the lock is still held and names t
 `lock-token` is accepted only as an env or file SecretRef, through the existing `sensitiveInputs` path in `src/writes.ts`, on every operation that takes it.
 A literal value is refused locally before any request, and the resolved token is registered for redaction before anything is printed or journaled.
 `digest` is never a caller input.
-The tool reads it from the observation and binds it in the preview.
+The tool reads it from the staged collection without `pending`, because the pending view carries no digest, and binds it in the preview.
+It covers the whole staged file of that object type, not one object.
 Every zone, VNet and subnet write operation requires `lock-token` as well as the inputs in the table.
-An update must restate every set field the caller means to keep, and its `delete` input names only allowed keys.
+A zone update merges the named fields into the staged zone, so omitted fields are kept, and only its `delete` input removes fields.
+`delete` names only allowed keys.
+The VNet and subnet handlers are checked for the same behaviour before their phases are built.
 Deleting the `tag` of a VNet is a tag change under D5.
 
 ## Observation
@@ -112,7 +115,9 @@ An edit made between the final re-read and the apply PUT is also applied.
 ### Session edits and uncertain records
 
 `src/journal.ts` stores one record per ID and cannot list records.
-Each SDN record gains a `session` field, the journal's keyed HMAC fingerprint of the lock token, and the journal gains a listing of the records with one session value.
+Each SDN record gains a `session` field, the journal's keyed HMAC fingerprint of the profile origin and the lock token, and the journal gains a listing of the records with one session value.
+The lock belongs to one cluster, so a lock taken through one origin never counts for another, and any profile on the same origin may edit under it, because the caller holds the token and Proxmox decides what the account may do.
+An edit needs a successful lock in its session, no release that Proxmox did not refuse, and no `SDN_LOCK_TOKEN_REJECTED` for its token.
 The token itself never enters the journal.
 
 For apply, every edit record in the session must be `success`, `failed`, or `uncertain` with a pending view that explains it.
@@ -254,6 +259,12 @@ The tool matches only this exact shape with the prefix of the operation it sent,
 | Lock, invalid token | `SDN_LOCK_HELD` | Another session holds the lock and nothing changed. Wait for its holder or find out who it is. |
 | Lock, pending changes | `SDN_PENDING` | Changes are pending, possibly hidden from this account, and nothing changed. |
 | Release or later edit, invalid token | `SDN_LOCK_TOKEN_REJECTED` | The token does not hold the lock and nothing changed. |
+| Zone update, `detected modified configuration` (pve-common `Tools.pm:868-874`) | `SDN_CONFIGURATION_CHANGED` | The staged file changed after the preview and nothing changed. |
+| Zone create, `sdn zone object ID '<id>' already defined` for the sent ID | `SDN_OBJECT_EXISTS` | The ID is taken, possibly by a zone this account cannot see, and nothing changed. |
+| Zone delete, `zone <id> is used by vnet <vnet>` for the sent ID (`Zones/Plugin.pm:143-152`) | `SDN_OBJECT_IN_USE` | A VNet, possibly hidden, uses the zone and nothing changed. |
+
+The zone handlers raise the last three inside the locked step before they write the configuration (`API/Zones.pm`).
+pve-common is read at `defd246`, its head when the pve-manager pin was made.
 
 Every other HTTP 500, a timeout and a broken connection stay uncertain.
 When no lock is held, `lock_sdn_config` accepts any token, so a successful release does not prove that its token held the lock, and the result says so.
@@ -262,7 +273,7 @@ When no lock is held, `lock_sdn_config` accepts any token, so a successful relea
 
 | Lost response | Outcome and next step |
 | --- | --- |
-| Lock | Uncertain. First check with every other possible lock holder, because a forced release would break their session. If nobody holds it, a lock may be held with a token nobody has. The tool cannot clear it, because it refuses forced release. The operator must, outside the tool, send `DELETE /cluster/sdn/lock` with `force=1`, which needs `SDN.Allocate` on `/sdn`. Afterwards they review every pending view, because the lock no longer protects anything. A new lock taken with `allow-pending` off then proves that nothing is pending in the cluster, hidden entries included. |
+| Lock | Uncertain. First check with every other possible lock holder, because a forced release would break their session. If no other holder has it, a lock may be held with a token nobody has. The tool cannot clear it, because it refuses forced release. The operator must, outside the tool, send `DELETE /cluster/sdn/lock` with `force=1`, which needs `SDN.Allocate` on `/sdn`. Afterwards they review every pending view, because the lock no longer protects anything. A new lock taken with `allow-pending` off then proves that nothing is pending in the cluster, hidden entries included. |
 | Edit | Uncertain. The caller still holds the token and reads the pending views again. Apply refuses until those views explain the edit. |
 | Subnet create, update or delete | Uncertain, and IPAM may already differ, because each IPAM change happens before the configuration write (`API/Subnets.pm:236-239`, `304-307`, `366-370`). |
 | Rollback | Uncertain. The caller reads the pending views again. The lock is still held either way. |

@@ -24255,16 +24255,363 @@
       "method": "POST",
       "path": "/cluster/sdn/zones",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/906"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/906",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "create sdn zone object failed",
+          "object": {
+            "collection": "/cluster/sdn/zones",
+            "id": "zone",
+            "types": {
+              "simple": {
+                "inputs": [
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ]
+              },
+              "vlan": {
+                "inputs": [
+                  "bridge",
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ],
+                "required": [
+                  "bridge"
+                ]
+              }
+            },
+            "lists": [
+              "nodes"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "zone",
+          "lock-token",
+          "type",
+          "bridge",
+          "nodes",
+          "mtu",
+          "ipam"
+        ],
+        "requiredInputs": [
+          "zone",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputFormats": {
+          "nodes": "pve-sdn-node-list"
+        },
+        "inputPatterns": {
+          "bridge": "^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])",
+          "ipam": "^pve$(?![\\s\\S])",
+          "type": "^(?:simple|vlan)$(?![\\s\\S])"
+        },
+        "inputCases": [
+          {
+            "requiredValues": {
+              "type": "simple"
+            },
+            "forbiddenInputs": [
+              "bridge"
+            ]
+          },
+          {
+            "requiredValues": {
+              "type": "vlan"
+            },
+            "requiredInputs": [
+              "bridge"
+            ]
+          }
+        ],
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "HIDDEN ZONE: a zone this account cannot see may already use this ID. Proxmox then refuses the create and nothing changes."
+          }
+        ],
+        "reason": "Confirmed create of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn/zones",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Zones.pm create with lock_sdn_config, and the simple and vlan zone plugin options."
+      },
+      "inputs": [
+        {
+          "name": "advertise-subnets",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "bridge",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "bridge-disable-mac-learning",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "controller",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dhcp",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "disable-arp-nd-suppression",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dns",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dnszone",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dp-id",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "exitnodes",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "exitnodes-local-routing",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "exitnodes-primary",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "fabric",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "ipam",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "mac",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "mtu",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "nodes",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "peers",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "reversedns",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "rt-import",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "secondary-controllers",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "tag",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "type",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "vlan-protocol",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "vrf-vxlan",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "vxlan-port",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "zone",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-DELETE-8dbb8e7f19",
       "method": "DELETE",
       "path": "/cluster/sdn/zones/{zone}",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/907"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/907",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "delete sdn zone object failed",
+          "object": {
+            "collection": "/cluster/sdn/zones",
+            "id": "zone",
+            "types": {
+              "simple": {
+                "inputs": [
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ]
+              },
+              "vlan": {
+                "inputs": [
+                  "bridge",
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ],
+                "required": [
+                  "bridge"
+                ]
+              }
+            },
+            "lists": [
+              "nodes"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "zone",
+          "lock-token"
+        ],
+        "requiredInputs": [
+          "zone",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "ZONE DELETION: explicitly confirm the selected zone. Proxmox refuses it while any VNet, including one this account cannot see, uses the zone."
+          }
+        ],
+        "reason": "Confirmed delete of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn/zones/{zone}",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Zones.pm delete with lock_sdn_config, and the simple and vlan zone plugin options."
+      },
+      "inputs": [
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "zone",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-GET-a48c459850",
@@ -24279,8 +24626,246 @@
       "method": "PUT",
       "path": "/cluster/sdn/zones/{zone}",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/909"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/909",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "update sdn zone object failed",
+          "object": {
+            "collection": "/cluster/sdn/zones",
+            "id": "zone",
+            "types": {
+              "simple": {
+                "inputs": [
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ]
+              },
+              "vlan": {
+                "inputs": [
+                  "bridge",
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ],
+                "required": [
+                  "bridge"
+                ]
+              }
+            },
+            "lists": [
+              "nodes"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "zone",
+          "lock-token",
+          "bridge",
+          "nodes",
+          "mtu",
+          "ipam",
+          "delete"
+        ],
+        "requiredInputs": [
+          "zone",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputFormats": {
+          "nodes": "pve-sdn-node-list"
+        },
+        "inputPatterns": {
+          "bridge": "^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])",
+          "ipam": "^pve$(?![\\s\\S])",
+          "delete": "^(?:nodes|mtu|ipam)(?:,(?:nodes|mtu|ipam))*$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          }
+        ],
+        "reason": "Confirmed update of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef and the staged file digest read by the tool. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn/zones/{zone}",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Zones.pm update with lock_sdn_config, and the simple and vlan zone plugin options."
+      },
+      "inputs": [
+        {
+          "name": "advertise-subnets",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "bridge",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "bridge-disable-mac-learning",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "controller",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "delete",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "dhcp",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "digest",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "disable-arp-nd-suppression",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dns",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dnszone",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dp-id",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "exitnodes",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "exitnodes-local-routing",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "exitnodes-primary",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "fabric",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "ipam",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "mac",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "mtu",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "nodes",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "peers",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "reversedns",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "rt-import",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "secondary-controllers",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "tag",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "vlan-protocol",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "vrf-vxlan",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "vxlan-port",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "zone",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-GET-4515fa543e",

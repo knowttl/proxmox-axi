@@ -23,6 +23,13 @@ export interface VendorSchema {
   items?: VendorSchema
   [key: string]: unknown
 }
+// An SDN configuration object edited under the lock. Each admitted type lists the inputs an update may set, and required ones cannot be deleted.
+export interface SdnObject {
+  collection: string
+  id: string
+  types: Record<string, { inputs: string[], required?: string[] }>
+  lists?: string[]
+}
 export interface Contract {
   id: string
   method: string
@@ -39,7 +46,7 @@ export interface Contract {
     inputCases?: { requiredInputs?: string[], forbiddenInputs?: string[], requiredValues?: Record<string, string | number | boolean>, inputPatterns?: Record<string, string> }[],
     fixedInputs?: Record<string, string | number | boolean>, reconciliation?: { kind: string, path?: string, reason: string },
     confirmationWarnings?: { message: string, when?: { input: string, values: (string | number | boolean)[] } }[],
-    stateBinding?: { kind: 'firewall-rules', path: string } | { kind: 'sdn', lockToken: 'mint' | 'require', lockError: string } }
+    stateBinding?: { kind: 'firewall-rules', path: string } | { kind: 'sdn', lockToken: 'mint' | 'require', lockError: string, object?: SdnObject } }
   invocation: unknown
 }
 const contractsDir = fileURLToPath(new URL('./contracts', import.meta.url))

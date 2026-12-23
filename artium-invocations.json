@@ -685,6 +685,25 @@
       }
     },
     {
+      "command": "delete /cluster/sdn/zones/{zone}",
+      "operationId": "OP-DELETE-8dbb8e7f19",
+      "method": "DELETE",
+      "path": "/cluster/sdn/zones/{zone}",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-zone": "value"
+      }
+    },
+    {
       "command": "delete /nodes/{node}/firewall/rules/{pos}",
       "operationId": "OP-DELETE-1f2b438113",
       "method": "DELETE",
@@ -1249,6 +1268,30 @@
         "confirm": "value",
         "session": "value",
         "api-allow-pending": "value"
+      }
+    },
+    {
+      "command": "create /cluster/sdn/zones",
+      "operationId": "OP-POST-a83dc227fc",
+      "method": "POST",
+      "path": "/cluster/sdn/zones",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-bridge": "value",
+        "api-ipam": "value",
+        "api-mtu": "value",
+        "api-nodes": "value",
+        "api-type": "value",
+        "api-zone": "value"
       }
     },
     {
@@ -2804,6 +2847,30 @@
         "api-source": "value",
         "api-sport": "value",
         "api-type": "value"
+      }
+    },
+    {
+      "command": "set /cluster/sdn/zones/{zone}",
+      "operationId": "OP-PUT-fda68e323a",
+      "method": "PUT",
+      "path": "/cluster/sdn/zones/{zone}",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-bridge": "value",
+        "api-delete": "value",
+        "api-ipam": "value",
+        "api-mtu": "value",
+        "api-nodes": "value",
+        "api-zone": "value"
       }
     },
     {

@@ -158987,12 +158987,114 @@
       "id": "OP-POST-a83dc227fc",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "create sdn zone object failed",
+          "object": {
+            "collection": "/cluster/sdn/zones",
+            "id": "zone",
+            "types": {
+              "simple": {
+                "inputs": [
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ]
+              },
+              "vlan": {
+                "inputs": [
+                  "bridge",
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ],
+                "required": [
+                  "bridge"
+                ]
+              }
+            },
+            "lists": [
+              "nodes"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "zone",
+          "lock-token",
+          "type",
+          "bridge",
+          "nodes",
+          "mtu",
+          "ipam"
+        ],
+        "requiredInputs": [
+          "zone",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputFormats": {
+          "nodes": "pve-sdn-node-list"
+        },
+        "inputPatterns": {
+          "bridge": "^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])",
+          "ipam": "^pve$(?![\\s\\S])",
+          "type": "^(?:simple|vlan)$(?![\\s\\S])"
+        },
+        "inputCases": [
+          {
+            "requiredValues": {
+              "type": "simple"
+            },
+            "forbiddenInputs": [
+              "bridge"
+            ]
+          },
+          {
+            "requiredValues": {
+              "type": "vlan"
+            },
+            "requiredInputs": [
+              "bridge"
+            ]
+          }
+        ],
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "HIDDEN ZONE: a zone this account cannot see may already use this ID. Proxmox then refuses the create and nothing changes."
+          }
+        ],
+        "reason": "Confirmed create of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn/zones",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Zones.pm create with lock_sdn_config, and the simple and vlan zone plugin options."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "post",
         "/cluster/sdn/zones"
@@ -159009,98 +159111,59 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "advertise-subnets": {
-                  "type": "boolean"
-                },
                 "bridge": {
-                  "type": "string"
-                },
-                "bridge-disable-mac-learning": {
-                  "type": "boolean"
-                },
-                "controller": {
-                  "type": "string"
-                },
-                "dhcp": {
-                  "enum": [
-                    "dnsmasq"
-                  ],
-                  "type": "string"
-                },
-                "disable-arp-nd-suppression": {
-                  "type": "boolean"
-                },
-                "dns": {
-                  "type": "string"
-                },
-                "dnszone": {
                   "type": "string",
-                  "pattern": "^(?=.{1,255}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
-                },
-                "dp-id": {
-                  "type": "integer"
-                },
-                "exitnodes": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
-                },
-                "exitnodes-local-routing": {
-                  "type": "boolean"
-                },
-                "exitnodes-primary": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$"
-                },
-                "fabric": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
+                  "allOf": [
+                    {
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])"
+                    }
+                  ]
                 },
                 "ipam": {
-                  "type": "string"
+                  "type": "string",
+                  "allOf": [
+                    {
+                      "pattern": "^pve$(?![\\s\\S])"
+                    }
+                  ]
                 },
                 "lock-token": {
-                  "type": "string"
-                },
-                "mac": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "env"
+                      ],
+                      "properties": {
+                        "env": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file"
+                      ],
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  ],
+                  "x-secret": true
                 },
                 "mtu": {
                   "type": "integer"
                 },
                 "nodes": {
                   "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
-                },
-                "peers": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
-                },
-                "reversedns": {
-                  "type": "string"
-                },
-                "rt-import": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
-                },
-                "secondary-controllers": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 2,
-                    "maxLength": 64,
-                    "pattern": "^(?:[a-zA-Z][a-zA-Z0-9_-]*[a-zA-Z0-9])$"
-                  }
-                },
-                "tag": {
-                  "type": "integer",
-                  "minimum": 0
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*(?:,[A-Za-z0-9][A-Za-z0-9.-]*)*$(?![\\s\\S])"
                 },
                 "type": {
                   "enum": [
@@ -159112,24 +159175,12 @@
                     "vxlan"
                   ],
                   "type": "string",
-                  "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
-                },
-                "vlan-protocol": {
-                  "enum": [
-                    "802.1q",
-                    "802.1ad"
-                  ],
-                  "type": "string"
-                },
-                "vrf-vxlan": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 16777215
-                },
-                "vxlan-port": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 65536
+                  "pattern": "^[A-Za-z][A-Za-z0-9._-]*$",
+                  "allOf": [
+                    {
+                      "pattern": "^(?:simple|vlan)$(?![\\s\\S])"
+                    }
+                  ]
                 },
                 "zone": {
                   "type": "string",
@@ -159140,9 +159191,42 @@
               },
               "required": [
                 "type",
-                "zone"
+                "zone",
+                "lock-token"
               ],
-              "dependencies": {}
+              "dependencies": {},
+              "anyOf": [
+                {
+                  "required": [
+                    "type"
+                  ],
+                  "properties": {
+                    "type": {
+                      "const": "simple"
+                    }
+                  },
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "bridge"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "required": [
+                    "bridge",
+                    "type"
+                  ],
+                  "properties": {
+                    "type": {
+                      "const": "vlan"
+                    }
+                  }
+                }
+              ]
             }
           },
           "required": [
@@ -159200,12 +159284,83 @@
       "id": "OP-DELETE-8dbb8e7f19",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "delete sdn zone object failed",
+          "object": {
+            "collection": "/cluster/sdn/zones",
+            "id": "zone",
+            "types": {
+              "simple": {
+                "inputs": [
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ]
+              },
+              "vlan": {
+                "inputs": [
+                  "bridge",
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ],
+                "required": [
+                  "bridge"
+                ]
+              }
+            },
+            "lists": [
+              "nodes"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "zone",
+          "lock-token"
+        ],
+        "requiredInputs": [
+          "zone",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "ZONE DELETION: explicitly confirm the selected zone. Proxmox refuses it while any VNet, including one this account cannot see, uses the zone."
+          }
+        ],
+        "reason": "Confirmed delete of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn/zones/{zone}",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Zones.pm delete with lock_sdn_config, and the simple and vlan zone plugin options."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "delete",
         "/cluster/sdn/zones/{zone}"
@@ -159223,7 +159378,35 @@
               "additionalProperties": false,
               "properties": {
                 "lock-token": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "env"
+                      ],
+                      "properties": {
+                        "env": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file"
+                      ],
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  ],
+                  "x-secret": true
                 },
                 "zone": {
                   "type": "string",
@@ -159233,7 +159416,8 @@
                 }
               },
               "required": [
-                "zone"
+                "zone",
+                "lock-token"
               ],
               "dependencies": {}
             }
@@ -159907,12 +160091,93 @@
       "id": "OP-PUT-fda68e323a",
       "release": "published-current",
       "policy": {
-        "effect": "unresolved",
-        "transport": "unresolved",
-        "secrets": "unresolved",
-        "reason": "Requires operation-specific effect, transport and secret review before admission."
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "update sdn zone object failed",
+          "object": {
+            "collection": "/cluster/sdn/zones",
+            "id": "zone",
+            "types": {
+              "simple": {
+                "inputs": [
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ]
+              },
+              "vlan": {
+                "inputs": [
+                  "bridge",
+                  "nodes",
+                  "mtu",
+                  "ipam"
+                ],
+                "required": [
+                  "bridge"
+                ]
+              }
+            },
+            "lists": [
+              "nodes"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "zone",
+          "lock-token",
+          "bridge",
+          "nodes",
+          "mtu",
+          "ipam",
+          "delete"
+        ],
+        "requiredInputs": [
+          "zone",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputFormats": {
+          "nodes": "pve-sdn-node-list"
+        },
+        "inputPatterns": {
+          "bridge": "^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])",
+          "ipam": "^pve$(?![\\s\\S])",
+          "delete": "^(?:nodes|mtu|ipam)(?:,(?:nodes|mtu|ipam))*$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          }
+        ],
+        "reason": "Confirmed update of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef and the staged file digest read by the tool. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain. Keep the token, read the pending zone view privately, and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn/zones/{zone}",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Zones.pm update with lock_sdn_config, and the simple and vlan zone plugin options."
       },
-      "callable": false,
+      "callable": true,
       "command": [
         "put",
         "/cluster/sdn/zones/{zone}"
@@ -159929,124 +160194,69 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "advertise-subnets": {
-                  "type": "boolean"
-                },
                 "bridge": {
-                  "type": "string"
-                },
-                "bridge-disable-mac-learning": {
-                  "type": "boolean"
-                },
-                "controller": {
-                  "type": "string"
+                  "type": "string",
+                  "allOf": [
+                    {
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])"
+                    }
+                  ]
                 },
                 "delete": {
                   "type": "string",
                   "maxLength": 4096,
-                  "pattern": "^[A-Za-z][A-Za-z0-9._-]*(?:[,; ][A-Za-z][A-Za-z0-9._-]*)*$"
-                },
-                "dhcp": {
-                  "enum": [
-                    "dnsmasq"
-                  ],
-                  "type": "string"
-                },
-                "digest": {
-                  "type": "string",
-                  "maxLength": 64
-                },
-                "disable-arp-nd-suppression": {
-                  "type": "boolean"
-                },
-                "dns": {
-                  "type": "string"
-                },
-                "dnszone": {
-                  "type": "string",
-                  "pattern": "^(?=.{1,255}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
-                },
-                "dp-id": {
-                  "type": "integer"
-                },
-                "exitnodes": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
-                },
-                "exitnodes-local-routing": {
-                  "type": "boolean"
-                },
-                "exitnodes-primary": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$"
-                },
-                "fabric": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
+                  "pattern": "^[A-Za-z][A-Za-z0-9._-]*(?:[,; ][A-Za-z][A-Za-z0-9._-]*)*$",
+                  "allOf": [
+                    {
+                      "pattern": "^(?:nodes|mtu|ipam)(?:,(?:nodes|mtu|ipam))*$(?![\\s\\S])"
+                    }
+                  ]
                 },
                 "ipam": {
-                  "type": "string"
+                  "type": "string",
+                  "allOf": [
+                    {
+                      "pattern": "^pve$(?![\\s\\S])"
+                    }
+                  ]
                 },
                 "lock-token": {
-                  "type": "string"
-                },
-                "mac": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "env"
+                      ],
+                      "properties": {
+                        "env": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file"
+                      ],
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  ],
+                  "x-secret": true
                 },
                 "mtu": {
                   "type": "integer"
                 },
                 "nodes": {
                   "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
-                },
-                "peers": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
-                },
-                "reversedns": {
-                  "type": "string"
-                },
-                "rt-import": {
-                  "type": "string",
-                  "not": {},
-                  "x-untranslated": "vendor format or property string"
-                },
-                "secondary-controllers": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 2,
-                    "maxLength": 64,
-                    "pattern": "^(?:[a-zA-Z][a-zA-Z0-9_-]*[a-zA-Z0-9])$"
-                  }
-                },
-                "tag": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "vlan-protocol": {
-                  "enum": [
-                    "802.1q",
-                    "802.1ad"
-                  ],
-                  "type": "string"
-                },
-                "vrf-vxlan": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 16777215
-                },
-                "vxlan-port": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 65536
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*(?:,[A-Za-z0-9][A-Za-z0-9.-]*)*$(?![\\s\\S])"
                 },
                 "zone": {
                   "type": "string",
@@ -160056,7 +160266,8 @@
                 }
               },
               "required": [
-                "zone"
+                "zone",
+                "lock-token"
               ],
               "dependencies": {}
             }

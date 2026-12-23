@@ -23,6 +23,8 @@ export interface JournalRecord {
   status: 'preview' | 'intent' | 'accepted' | 'running' | 'success' | 'failed' | 'uncertain'
   // Keyed fingerprint of the SDN lock token; the token itself is never journaled.
   session?: string
+  // The fixed code of an exact SDN provider refusal, recorded with a failed outcome.
+  refusal?: string
   created: number
   updated: number
   upid?: string
