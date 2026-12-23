@@ -158,8 +158,8 @@ export async function observeNodeNetwork(credentials: Credentials, node: string,
   const named: Record<string, NamedBridge> = {}
   for (const [name, { exists, interfaceType, iface }] of resolved) {
     if (exists.status === 'unknown') named[name] = { exists, vlanAware: exists, carriesNodeAddress: exists }
-    else if (!iface) named[name] = { exists, ...(interfaceType ? { interfaceType } : {}), vlanAware: known(false),
-      carriesNodeAddress: !interfaceType ? known(false) : !carrier.ok ? unknown(carrier.reason) :
+    else if (!iface) named[name] = { exists, ...(interfaceType === undefined ? {} : { interfaceType }), vlanAware: known(false),
+      carriesNodeAddress: interfaceType === undefined ? known(false) : !carrier.ok ? unknown(carrier.reason) :
         carrier.value.name === name ? unknown('This interface is not a bridge but has the node address.') : known(false) }
     else named[name] = { exists, vlanAware: iface.vlanAware, carriesNodeAddress: await carries(name, place, stanzas, lookup) }
   }

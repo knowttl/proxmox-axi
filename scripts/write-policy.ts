@@ -22,6 +22,7 @@ const zoneTypes = { simple: { inputs: ['nodes', 'mtu', 'ipam'] }, vlan: { inputs
 export function sdnPolicyError(operation: { method: string, path: string }, review: Contract['policy']): string | undefined {
   const binding = review.stateBinding
   if (review.allowedInputs?.includes('lock-token') && !review.sensitiveInputs?.includes('lock-token')) return 'the lock token must be a SecretRef'
+  if (binding?.kind === 'sdn' && review.secrets === 'none') return 'an SDN write must keep its token and results private'
   if (['write', 'batch'].includes(review.effect) && operation.path.startsWith('/cluster/sdn') && binding?.kind !== 'sdn') return 'an SDN write needs the SDN state binding'
   if (binding?.kind !== 'sdn') return
   if (!binding.lockError) return 'an SDN write needs the lock_sdn_config prefix of its handler'
@@ -29,6 +30,9 @@ export function sdnPolicyError(operation: { method: string, path: string }, revi
   if (review.releases?.join() !== 'published-current') return 'an SDN write is admitted for published-current only'
   if (review.allowedInputs.includes('force')) return 'forced lock release is refused'
   if ((binding.lockToken === 'require') !== !!review.requiredInputs?.includes('lock-token')) return 'a token-bound SDN write must require lock-token'
+  if (binding.lockToken === 'require' && !review.allowedInputs.includes('lock-token')) return 'a token-bound SDN write must allow lock-token'
+  if (binding.object && !review.requiredInputs?.includes(binding.object.id)) return 'an SDN object write must require its ID input'
+  if (binding.object && Object.values(binding.object.types).some(type => type.required?.some(name => !type.inputs.includes(name)))) return 'a required type input must be one of its inputs'
   if (binding.lockToken === 'mint' && review.fixedInputs?.['allow-pending'] !== false) return 'the lock must fix allow-pending to false'
   if (review.allowedInputs.includes('release-lock') && review.fixedInputs?.['release-lock'] !== false) return 'release-lock must be fixed to false'
   if (binding.object && operation.method !== 'DELETE' && Object.values(binding.object.types).some(type => type.inputs.some(name => !review.allowedInputs!.includes(name)))) {
@@ -66,13 +70,14 @@ export function reviewWrite(operation: Operation) {
     const deletable = '(?:nodes|mtu|ipam)'
     return { effect: 'write', transport: 'json', secrets: 'private-result', releases: ['published-current'],
       stateBinding: { kind: 'sdn', lockToken: 'require', lockError: `${verb} sdn zone object failed`, object: { collection: '/cluster/sdn/zones', id: 'zone', types: zoneTypes, lists: ['nodes'] } },
-      allowedInputs: ['zone', 'lock-token', ...(method === 'POST' ? ['type', 'bridge', 'nodes', 'mtu', 'ipam'] : method === 'PUT' ? ['bridge', 'nodes', 'mtu', 'ipam', 'delete', 'digest'] : [])],
+      allowedInputs: ['zone', 'lock-token', ...(method === 'POST' ? ['type', 'bridge', 'nodes', 'mtu', 'ipam'] : method === 'PUT' ? ['bridge', 'nodes', 'mtu', 'ipam', 'delete'] : [])],
       requiredInputs: ['zone', 'lock-token'], sensitiveInputs: ['lock-token'], ...(method !== 'DELETE' ? { inputFormats: { nodes: 'pve-sdn-node-list' } } : {}),
       ...(method !== 'DELETE' ? { inputPatterns: { bridge: '^[A-Za-z][A-Za-z0-9_.-]{0,14}$(?![\\s\\S])', ipam: '^pve$(?![\\s\\S])',
         ...(method === 'POST' ? { type: '^(?:simple|vlan)$(?![\\s\\S])' } : { delete: `^${deletable}(?:,${deletable})*$(?![\\s\\S])` }) } } : {}),
       ...(method === 'POST' ? { inputCases: [{ requiredValues: { type: 'simple' }, forbiddenInputs: ['bridge'] }, { requiredValues: { type: 'vlan' }, requiredInputs: ['bridge'] }] } : {}),
       confirmationWarnings: [
         { message: 'STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock.' },
+        ...(method === 'POST' ? [{ message: 'HIDDEN ZONE: a zone this account cannot see may already use this ID. Proxmox then refuses the create and nothing changes.' }] : []),
         ...(method === 'DELETE' ? [{ message: 'ZONE DELETION: explicitly confirm the selected zone. Proxmox refuses it while any VNet, including one this account cannot see, uses the zone.' }] : []),
       ],
       reason: `Confirmed ${verb} of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef${method === 'PUT' ? ' and the staged file digest read by the tool' : ''}. Other zone types, DNS, DHCP, controller and fabric settings are refused.`,

@@ -115,7 +115,9 @@ An edit made between the final re-read and the apply PUT is also applied.
 ### Session edits and uncertain records
 
 `src/journal.ts` stores one record per ID and cannot list records.
-Each SDN record gains a `session` field, the journal's keyed HMAC fingerprint of the lock token, and the journal gains a listing of the records with one session value.
+Each SDN record gains a `session` field, the journal's keyed HMAC fingerprint of the profile origin and the lock token, and the journal gains a listing of the records with one session value.
+The lock belongs to one cluster, so a lock taken through one origin never counts for another, and any profile on the same origin may edit under it, because the caller holds the token and Proxmox decides what the account may do.
+An edit needs a successful lock in its session, no release that Proxmox did not refuse, and no `SDN_LOCK_TOKEN_REJECTED` for its token.
 The token itself never enters the journal.
 
 For apply, every edit record in the session must be `success`, `failed`, or `uncertain` with a pending view that explains it.
@@ -257,6 +259,12 @@ The tool matches only this exact shape with the prefix of the operation it sent,
 | Lock, invalid token | `SDN_LOCK_HELD` | Another session holds the lock and nothing changed. Wait for its holder or find out who it is. |
 | Lock, pending changes | `SDN_PENDING` | Changes are pending, possibly hidden from this account, and nothing changed. |
 | Release or later edit, invalid token | `SDN_LOCK_TOKEN_REJECTED` | The token does not hold the lock and nothing changed. |
+| Zone update, `detected modified configuration` (pve-common `Tools.pm:868-874`) | `SDN_CONFIGURATION_CHANGED` | The staged file changed after the preview and nothing changed. |
+| Zone create, `sdn zone object ID '<id>' already defined` for the sent ID | `SDN_OBJECT_EXISTS` | The ID is taken, possibly by a zone this account cannot see, and nothing changed. |
+| Zone delete, `zone <id> is used by vnet <vnet>` for the sent ID (`Zones/Plugin.pm:143-152`) | `SDN_OBJECT_IN_USE` | A VNet, possibly hidden, uses the zone and nothing changed. |
+
+The zone handlers raise the last three inside the locked step before they write the configuration (`API/Zones.pm`).
+pve-common is read at `defd246`, its head when the pve-manager pin was made.
 
 Every other HTTP 500, a timeout and a broken connection stay uncertain.
 When no lock is held, `lock_sdn_config` accepts any token, so a successful release does not prove that its token held the lock, and the result says so.

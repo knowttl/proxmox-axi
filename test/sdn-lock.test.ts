@@ -26,10 +26,11 @@ const providerText = ['invalid lock token', 'pending changes at', 'perl5', 'line
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 // Shapes follow pve-network pending_config: unchanged entries carry no state, pending ones carry state and pending values.
-function views(pending: boolean | 'values-only', digest: string): Record<string, unknown> {
+// The pending view has no file digest, because pending_config returns only ids, so its digest is null.
+function views(pending: boolean | 'values-only', mtu: number): Record<string, unknown> {
   return {
-    '/cluster/sdn/zones': [{ zone: 'zone-a', type: 'simple', digest, ...(pending ? { ...(pending === 'values-only' ? {} : { state: 'changed' }), pending: { mtu: 1400 } } : {}) }],
-    '/cluster/sdn/vnets': [{ vnet, zone: 'zone-a', type: 'vnet', digest: 'b'.repeat(40) }],
+    '/cluster/sdn/zones': [{ zone: 'zone-a', type: 'simple', mtu, digest: null, ...(pending ? { ...(pending === 'values-only' ? {} : { state: 'changed' }), pending: { mtu: 1400 } } : {}) }],
+    '/cluster/sdn/vnets': [{ vnet, zone: 'zone-a', type: 'vnet', digest: null }],
     [`/cluster/sdn/vnets/${vnet}/subnets`]: [],
     '/cluster/sdn/controllers': [], '/cluster/sdn/fabrics/all': { fabrics: [], nodes: [] }, '/cluster/sdn/fabrics/fabric': [],
     '/cluster/sdn/fabrics/node': [], '/cluster/sdn/prefix-lists': [], '/cluster/sdn/route-maps/entries': [],
@@ -41,7 +42,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
   t.after(() => rm(scratch, { recursive: true, force: true }))
   const caFile = join(scratch, 'server.crt'), config = join(scratch, 'config.json'), journal = join(scratch, 'journal')
   await writeFile(caFile, await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url)), { mode: 0o600 })
-  const fake = { version: '9.2.1', held: undefined as string | undefined, visiblePending: false as boolean | 'values-only', hiddenPending: false, digest: 'a'.repeat(40),
+  const fake = { version: '9.2.1', held: undefined as string | undefined, visiblePending: false as boolean | 'values-only', hiddenPending: false, mtu: 1500,
     mode: 'normal' as 'normal' | 'lost' | 'forbidden' | 'forbidden-read', oversized: false,
     reply: undefined as { message: string, json: boolean } | undefined }
   const minted: string[] = []
@@ -78,7 +79,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
       if (route === '/nodes/node-a/qemu/100/agent/exec-status') return send(200, { data: { exited: 1, exitcode: 0, 'out-data': 'x'.repeat(fake.oversized ? 65_300 : 4) } })
       if (request.method !== 'GET') return send(500, {})
       if (fake.mode === 'forbidden-read' && route === '/cluster/sdn/zones') return send(403, {})
-      const current = views(fake.visiblePending, fake.digest)
+      const current = views(fake.visiblePending, fake.mtu)
       if (!Object.hasOwn(current, route) || url.searchParams.get('pending') !== '1') return send(404, {})
       send(200, { data: current[route] })
     })
@@ -126,7 +127,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
   const mutations = (from: number) => requests.slice(from).filter(row => row.method !== 'GET')
   const reads = (from: number) => requests.slice(from).filter(row => row.method === 'GET' && !row.path.endsWith('/version')).map(row => row.path)
   const show = async (journalId: string) => (await run(['journal', 'show', journalId], false)).value.journal
-  const reset = () => Object.assign(fake, { held: undefined, visiblePending: false, hiddenPending: false, mode: 'normal', version: '9.2.1', reply: undefined })
+  const reset = () => Object.assign(fake, { held: undefined, visiblePending: false, hiddenPending: false, mode: 'normal', version: '9.2.1', reply: undefined, mtu: 1500 })
 
   await t.test('a lock and its release each need a preview and an exact confirmation', async () => {
     const from = requests.length
@@ -138,7 +139,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
     assert.match(preview.value.reconciliation.reason, /forced DELETE \/cluster\/sdn\/lock .* outside this tool/)
     assert.equal(preview.frame, undefined)
     assert.deepEqual(mutations(from), [])
-    assert.deepEqual(reads(from).sort(), [...Object.keys(views(false, '')).map(route => `/api2/json${route}?pending=1`)].sort())
+    assert.deepEqual(reads(from).sort(), [...Object.keys(views(false, 0)).map(route => `/api2/json${route}?pending=1`)].sort())
 
     const unconfirmed = await command('create', lock, {}, [])
     assert.equal(unconfirmed.value.error.code, 'CONFIRMATION_REQUIRED')
@@ -197,7 +198,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
   await t.test('a changed view between preview and confirmation is refused', async () => {
     reset()
     const preview = await command('create', lock, {}, ['--preview'])
-    fake.digest = 'c'.repeat(40)
+    fake.mtu = 9000
     const from = requests.length
     const stale = await command('create', lock, {}, ['--confirm', preview.value.confirmation])
     assert.equal(stale.value.error.code, 'CONFIRMATION_MISMATCH')

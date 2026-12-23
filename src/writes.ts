@@ -37,8 +37,12 @@ async function invocation(credentials: Credentials, contract: Contract, input: R
   if (depth > 0 && contract.policy.stateBinding) throw new Failure('CONTRACT_UNRESOLVED', 'State-bound operations cannot be changed in execute batches.', 'Preview and confirm each operation independently.')
   if (depth > 0 && contract.policy.transport !== 'json') throw new Failure('INVALID_INPUT', 'Batch children cannot open byte transports.', 'Execute each transfer separately through its managed channel.', 2)
   if (++budget.count > 64 || depth > 4) throw new Failure('INVALID_INPUT', 'Batch exceeds 64 total operations or four nesting levels.', 'Use a smaller reviewed batch.', 2)
-  if (contract.policy.stateBinding?.kind === 'sdn' && contract.policy.stateBinding.object && Object.hasOwn(input, 'digest')) {
-    throw new Failure('INVALID_INPUT', 'The SDN digest is read from the observation, never supplied.', 'Remove digest and preview again.', 2)
+  if (contract.policy.stateBinding?.kind === 'sdn' && contract.policy.stateBinding.object) {
+    if (Object.hasOwn(input, 'digest')) throw new Failure('INVALID_INPUT', 'The SDN digest is read from the observation, never supplied.', 'Remove digest and preview again.', 2)
+    // Proxmox dies when one call sets and deletes the same key.
+    if (typeof input.delete === 'string' && input.delete.split(',').some(name => Object.hasOwn(input, name))) {
+      throw new Failure('INVALID_INPUT', 'An input cannot be set and deleted in one edit.', 'Set the field or name it in delete, not both.', 2)
+    }
   }
   const values = { ...contract.policy.fixedInputs, ...input }
   if (contract.policy.requiredInputs?.some(name => !Object.hasOwn(values, name))) throw new Failure('INVALID_INPUT', 'A required reviewed input is missing.', 'Inspect the invocation schema and supply every required input.', 2)
@@ -177,7 +181,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     if (sdn?.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: sdn.warnings })
     return { status: 'preview', id, operation: record.operation, confirmation: `${id}.${fingerprint}`,
       expiresInSeconds: 300, reconciliation: record.reconciliation, children: publicChildren(record.children),
-      ...(rules || sdn?.plan ? { privatePlan: true } : {}), ...(sdn?.records ? { session: sdn.records } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
+      ...(rules || sdn?.plan ? { privatePlan: true } : {}), ...(sdn?.plan ? { visibility: sdn.plan.visibility } : {}), ...(sdn?.records ? { session: sdn.records } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
   }
   const [id, approval, extra] = (options.confirmation ?? '').split('.')
   if (!id || !approval || extra) throw new Failure('CONFIRMATION_REQUIRED', 'Execution requires an exact preview confirmation.', 'Run the same command with --preview first.')
@@ -193,6 +197,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
         current.status = outcome.status
         if (outcome.upid) current.upid = outcome.upid
         if (outcome.session) current.session = outcome.session
+        if (outcome.refusal) current.refusal = outcome.refusal
         mergeOutcomes(current.children, outcome.children)
       })
     }
@@ -214,13 +219,13 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     if (rules) await verifyRules(credentials, call.contract, call.values, rules)
     if (sdn?.plan) await verifySdn(credentials, call.contract, call.values, sdn.plan)
     outcome = resultStatus(call, data, credentials.results)
-    if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, data as string)
+    if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, credentials.origin, data as string)
     if (privateResult(call) && !options.transport) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), data)
   } catch (error) {
     // Authentication, permission, validation and exact SDN lock refusals prove this request was not applied.
-    const refusal = sdnRefusal(call.contract, error)
+    const refusal = sdnRefusal(call.contract, error, call.values)
     if (refusal) {
-      await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
+      await saveOutcome({ status: 'failed', refusal: refusal.code, children: call.children.map(notSent) })
       throw refusal
     }
     if (error instanceof Failure && [400, 401, 403].includes(error.httpStatus ?? 0)) {
@@ -282,7 +287,7 @@ function childRecords(call: Invocation, journal: Journal): NonNullable<JournalRe
   })
 }
 
-interface Outcome { status: JournalRecord['status'], upid?: string, session?: string, children?: ChildOutcome[] }
+interface Outcome { status: JournalRecord['status'], upid?: string, session?: string, refusal?: string, children?: ChildOutcome[] }
 type ChildOutcome = Omit<Outcome, 'status'> & { status: Outcome['status'] | 'not-sent' }
 
 function notSent(call: Invocation): ChildOutcome {

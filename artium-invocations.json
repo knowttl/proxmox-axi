@@ -2867,7 +2867,6 @@
         "session": "value",
         "api-bridge": "value",
         "api-delete": "value",
-        "api-digest": "value",
         "api-ipam": "value",
         "api-mtu": "value",
         "api-nodes": "value",

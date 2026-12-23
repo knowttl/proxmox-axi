@@ -15,7 +15,8 @@ export interface SdnPlan {
 
 type Entry = Record<string, unknown>
 // The private preview of one object edit: the staged entry before and after it, and its visible pending view entry.
-export interface SdnEdit { before: Entry | null, after: Entry | null, pending: Entry | null }
+// Every view is permission-filtered, so what this account cannot see stays unknown for every account.
+export interface SdnEdit { before: Entry | null, after: Entry | null, pending: Entry | null, visibility: 'unknown' }
 
 // The subnet view is read once per visible VNet, so a hidden VNet's subnets stay unknown.
 const collections = ['/cluster/sdn/zones', '/cluster/sdn/vnets', '/cluster/sdn/controllers', '/cluster/sdn/fabrics/all',
@@ -23,8 +24,9 @@ const collections = ['/cluster/sdn/zones', '/cluster/sdn/vnets', '/cluster/sdn/c
 const subnets = '/cluster/sdn/vnets/{vnet}/subnets'
 const lockPath = '/cluster/sdn/lock'
 
-export function lockSession(journal: Journal, token: string): string {
-  return journal.fingerprint({ sdnLockToken: token })
+// The lock belongs to one cluster, so a session is keyed by the origin and the token, never by the profile or identity.
+export function lockSession(journal: Journal, origin: string, token: string): string {
+  return journal.fingerprint({ origin, sdnLockToken: token })
 }
 
 export function documentedPrivilege(contract: Contract): string | undefined {
@@ -62,13 +64,16 @@ export async function prepareSdn(credentials: Credentials, contract: Contract, v
       'Inspect the pending views privately and resolve those changes before previewing the lock again.')
     return { binding: { sdnViews: views }, warnings: [] }
   }
-  const session = lockSession(journal, String(values['lock-token']))
-  const records = (await journal.session(session)).filter(record => record.status !== 'preview').map(({ id, operation, status }) => ({ id, operation, status }))
+  const session = lockSession(journal, credentials.origin, String(values['lock-token']))
+  const sent = (await journal.session(session)).filter(record => record.status !== 'preview')
+  const records = sent.map(({ id, operation, status }) => ({ id, operation, status }))
   const lock = selectContract('POST', lockPath, contract.release).id
   if (binding.object) {
     // Proxmox accepts any token once no lock exists, so an edit needs a lock this journal took and has not released.
+    // A release that was not refused, or any refusal of this token, means the lock is gone or never matched it.
     const release = selectContract('DELETE', lockPath, contract.release).id
-    if (!records.some(record => record.operation === lock && record.status === 'success') || records.some(record => record.operation === release && record.status !== 'failed')) {
+    if (!sent.some(record => record.operation === lock && record.status === 'success') ||
+      sent.some(record => (record.operation === release && record.status !== 'failed') || record.refusal === 'SDN_LOCK_TOKEN_REJECTED')) {
       throw new Failure('SDN_LOCK_NOT_HELD', 'No lock taken in this journal with this token is still held.', 'Take the lock with proxmox-axi create /cluster/sdn/lock, then preview the edit with its token.')
     }
     const plan = await planEdit(credentials, contract, values, binding.object)
@@ -105,17 +110,19 @@ async function planEdit(credentials: Credentials, contract: Contract, values: Re
   if (contract.method === 'PUT' && (Object.keys(fields).some(name => name !== object.id && !admitted.inputs.includes(name)) ||
     deleted.some(name => !admitted.inputs.includes(name) || admitted.required?.includes(name)))) throw outOfScope()
   if (contract.method === 'PUT') {
-    if (typeof digest !== 'string') throw new Failure('INVALID_RESPONSE', 'The staged configuration has no digest.', 'Inspect the staged view and do not edit without the native digest guard.')
+    // Proxmox skips its digest check when either digest is empty.
+    if (typeof digest !== 'string' || !digest) throw new Failure('INVALID_RESPONSE', 'The staged configuration has no digest.', 'Inspect the staged view and do not edit without the native digest guard.')
     values.digest = digest
   }
   const after = contract.method === 'DELETE' ? null : contract.method === 'POST' ? fields :
     Object.fromEntries(Object.entries({ ...before, ...fields }).filter(([name]) => !deleted.includes(name)))
-  const edit: SdnEdit = { before: current ? before : null, after, pending: pendingView.find(entry => entry[object.id] === id) ?? null }
+  const edit: SdnEdit = { before: current ? before : null, after, pending: pendingView.find(entry => entry[object.id] === id) ?? null, visibility: 'unknown' }
   return { edit, observed: { staged, pending: pendingView } }
 }
 
 function same(object: SdnObject, expected: Entry, observed: Entry): boolean {
-  const normal = (name: string, value: unknown) => object.lists?.includes(name) ? String(value).split(',').sort().join(',') : String(value)
+  // Proxmox stores a list as sorted unique names.
+  const normal = (name: string, value: unknown) => object.lists?.includes(name) ? [...new Set(String(value).split(','))].sort().join(',') : String(value)
   const keys = (entry: Entry) => Object.keys(entry).filter(name => name !== 'digest').sort()
   return keys(expected).join() === keys(observed).join() && keys(expected).every(name => normal(name, expected[name]) === normal(name, observed[name]))
 }
@@ -135,10 +142,26 @@ export async function verifySdn(credentials: Credentials, contract: Contract, va
 }
 
 // Each refusal comes from a check that runs before the provider changes anything, so the request is known not to be applied.
-export function sdnRefusal(contract: Contract, error: unknown): Failure | undefined {
+export function sdnRefusal(contract: Contract, error: unknown, values: Record<string, unknown>): Failure | undefined {
   const binding = contract.policy.stateBinding
   if (binding?.kind !== 'sdn' || !(error instanceof Failure) || error.lockRefusal?.context !== binding.lockError) return
-  if (error.lockRefusal.reason === 'pending-changes') {
+  const { reason, subject } = error.lockRefusal
+  if (['modified-configuration', 'object-exists', 'object-in-use'].includes(reason)) {
+    const object = binding.object
+    if (!object || (reason !== 'modified-configuration' && subject !== values[object.id])) return
+    if (reason === 'modified-configuration' && contract.method === 'PUT') {
+      return new Failure('SDN_CONFIGURATION_CHANGED', 'The staged configuration changed after the preview. Nothing was changed.', 'Preview the edit again and compare the new plan.', 1, 500)
+    }
+    if (reason === 'object-exists' && contract.method === 'POST') {
+      return new Failure('SDN_OBJECT_EXISTS', 'An object with this ID already exists, possibly one this account cannot see. Nothing was changed.', 'Choose another ID.', 1, 500)
+    }
+    if (reason === 'object-in-use' && contract.method === 'DELETE') {
+      return new Failure('SDN_OBJECT_IN_USE', 'Another SDN object still uses this one, possibly one this account cannot see. Nothing was changed.',
+        'Read the pending views privately and remove or move what uses it first.', 1, 500)
+    }
+    return
+  }
+  if (reason === 'pending-changes') {
     if (binding.lockToken !== 'mint') return
     return new Failure('SDN_PENDING', 'Proxmox refused the lock because SDN changes are pending, possibly including changes this account cannot see. Nothing was changed.',
       `Read the pending views privately with get on ${[...collections.slice(0, 2), subnets, ...collections.slice(2)].join(', ')}.`, 1, 500)

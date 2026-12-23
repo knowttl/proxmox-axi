@@ -26,13 +26,16 @@ test('SDN zone create, update and delete under the held lock', async t => {
   await writeFile(caFile, await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url)), { mode: 0o600 })
   // Running holds the applied zones and config the staged ones, as in pve-network's running config and zones.cfg.
   const fake = { version: '9.2.1', held: undefined as string | undefined, running: new Map<string, Row>(), config: new Map<string, Row>(),
-    mode: 'normal' as 'normal' | 'lost' | 'forbidden' | 'forbidden-read' | 'skew', vnetUses: '' }
+    mode: 'normal' as 'normal' | 'lost' | 'forbidden' | 'forbidden-read' | 'skew' | 'race' | 'empty-digest', vnetUses: '',
+    // Hidden zones are in zones.cfg and its digest but filtered from every view, as for an account without SDN.Audit on them.
+    hidden: new Set<string>(), reply: undefined as { message: string, json: boolean | 'no-message' } | undefined }
   const minted: string[] = []
   const requests: { method: string, path: string, body: string }[] = []
   const digest = () => createHash('sha1').update(JSON.stringify([...fake.config.entries()].sort())).digest('hex')
-  const stagedView = () => [...fake.config.entries()].sort().map(([name, entry]) => ({ zone: name, ...entry, digest: digest() }))
+  const visible = (name: string) => !fake.hidden.has(name)
+  const stagedView = () => [...fake.config.entries()].filter(([name]) => visible(name)).sort().map(([name, entry]) => ({ zone: name, ...entry, digest: fake.mode === 'empty-digest' ? '' : digest() }))
   // A simplified pending_config: running values, a state, and the staged values that differ under pending.
-  const pendingView = () => [...new Set([...fake.running.keys(), ...fake.config.keys()])].sort().map(name => {
+  const pendingView = () => [...new Set([...fake.running.keys(), ...fake.config.keys()])].filter(visible).sort().map(name => {
     const running = fake.running.get(name), current = fake.config.get(name)
     if (!current) return { zone: name, ...running, state: 'deleted', pending: {}, digest: null }
     if (!running) return { zone: name, type: current.type, state: 'new', pending: Object.fromEntries(Object.entries(current).filter(([key]) => key !== 'type')), digest: null }
@@ -46,7 +49,8 @@ test('SDN zone create, update and delete under the held lock', async t => {
       const url = new URL(request.url!, 'https://fake.invalid'), route = url.pathname.replace('/api2/json', '')
       requests.push({ method: request.method!, path: `${url.pathname}${url.search}`, body })
       const send = (status: number, value: unknown) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
-      const refuse = (message: string) => response.writeHead(500, message.split('\n')[0], { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: null, message }))
+      const refuse = (message: string, json: boolean | 'no-message' = true) => response.writeHead(500, message.split('\n')[0], { 'Content-Type': 'application/json' })
+        .end(json === true ? JSON.stringify({ data: null, message }) : json === 'no-message' ? JSON.stringify({ data: null }) : 'not json')
       const form = request.method === 'DELETE' ? url.searchParams : new URLSearchParams(body)
       if (route === '/version' || route === '/nodes/node-a/version') return send(200, { data: { version: fake.version, release: 'synthetic', repoid: 'synthetic' } })
       if (route === lock) {
@@ -56,6 +60,7 @@ test('SDN zone create, update and delete under the held lock', async t => {
           minted.push(fake.held)
           return send(200, { data: fake.held })
         }
+        if (fake.held && url.searchParams.get('lock-token') !== fake.held) return refuse('could not release lock: invalid lock token provided! at /usr/share/perl5/PVE/Network/SDN.pm line 305.\n')
         fake.held = undefined
         return send(200, { data: null })
       }
@@ -64,8 +69,12 @@ test('SDN zone create, update and delete under the held lock', async t => {
         if (fake.mode === 'forbidden') return send(403, { message: `Permission check failed (/sdn/zones${target ? `/${target}` : ''}, SDN.Allocate)` })
         const verb = request.method === 'POST' ? 'create' : request.method === 'PUT' ? 'update' : 'delete'
         if (fake.held && form.get('lock-token') !== fake.held) return refuse(tokenRefusal(verb))
+        if (fake.reply) return refuse(fake.reply.message, fake.reply.json)
         const name = target ?? form.get('zone')!
-        const fields = Object.fromEntries([...form.entries()].filter(([key]) => !['zone', 'lock-token', 'digest', 'delete'].includes(key)))
+        const fields: Row = Object.fromEntries([...form.entries()].filter(([key]) => !['zone', 'lock-token', 'digest', 'delete'].includes(key)))
+        // Proxmox stores a node list as sorted unique names.
+        if (typeof fields.nodes === 'string') fields.nodes = [...new Set(fields.nodes.split(','))].sort().join(',')
+        if (fake.mode === 'race') fake.config.set('zoner', { type: 'simple' })
         if (request.method === 'POST') {
           if (fake.config.has(name)) return refuse(`create sdn zone object failed: sdn zone object ID '${name}' already defined\n`)
           fake.config.set(name, fields)
@@ -91,12 +100,21 @@ test('SDN zone create, update and delete under the held lock', async t => {
       return send(200, { data: [] })
     })
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
-  await writeFile(config, JSON.stringify({ version: 1, defaultProfile: 'lab', profiles: { lab: {
-    auth: 'api-token', origin: `https://127.0.0.1:${(server.address() as AddressInfo).port}`, caBundle: caFile,
-    tokenId: 'synthetic@pve!sdn', token: { env: 'SDN_TOKEN' }, writes: { operations: grants },
-  } } }), { mode: 0o600 })
+  // A second origin stands for another cluster that holds no lock. It answers only the version read.
+  const other: string[] = []
+  const cluster = createServer({ key: await readFile(new URL('../../test/fixtures/localhost-key.pem', import.meta.url)), cert: await readFile(caFile) }, (request, response) => {
+    other.push(`${request.method} ${request.url}`)
+    if (request.method === 'GET' && request.url === '/api2/json/version') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: { version: '9.2.1', release: 'synthetic', repoid: 'synthetic' } }))
+    response.writeHead(500, { 'Content-Type': 'application/json' }).end('{}')
+  })
+  for (const listener of [server, cluster]) {
+    await new Promise<void>(resolve => listener.listen(0, '127.0.0.1', resolve))
+    t.after(() => new Promise<void>(resolve => listener.close(() => resolve())))
+  }
+  const profile = (listener: typeof server, tokenId: string) => ({ auth: 'api-token', origin: `https://127.0.0.1:${(listener.address() as AddressInfo).port}`, caBundle: caFile,
+    tokenId, token: { env: 'SDN_TOKEN' }, writes: { operations: grants } })
+  await writeFile(config, JSON.stringify({ version: 1, defaultProfile: 'lab', profiles: { lab: profile(server, 'synthetic@pve!sdn'),
+    peer: profile(server, 'peer@pve!sdn'), remote: profile(cluster, 'synthetic@pve!sdn') } }), { mode: 0o600 })
 
   const publicText: string[] = []
   const run = async (args: string[], privateResult = true) => {
@@ -120,11 +138,11 @@ test('SDN zone create, update and delete under the held lock', async t => {
     await writeFile(body, JSON.stringify(api), { mode: 0o600 })
     return run([verb, route, '--body-file', body, ...flags], privateResult)
   }
-  const confirmed = async (verb: string, route: string, api: Row) => {
-    const preview = await command(verb, route, api, ['--preview'])
+  const confirmed = async (verb: string, route: string, api: Row, flags: string[] = []) => {
+    const preview = await command(verb, route, api, ['--preview', ...flags])
     assert.equal(preview.code, 0, JSON.stringify(preview.value))
     const from = requests.length
-    return { preview, from, result: await command(verb, route, api, ['--confirm', preview.value.confirmation]) }
+    return { preview, from, result: await command(verb, route, api, ['--confirm', preview.value.confirmation, ...flags]) }
   }
   const mutations = (from: number) => requests.slice(from).filter(row => row.method !== 'GET')
   const show = async (journalId: string) => (await run(['journal', 'show', journalId], false)).value.journal
@@ -136,7 +154,8 @@ test('SDN zone create, update and delete under the held lock', async t => {
     return { lockId: result.value.id as string, token: result.frame.payload as string, ref: { 'lock-token': { file } } }
   }
   const reset = () => {
-    Object.assign(fake, { version: '9.2.1', held: undefined, mode: 'normal', vnetUses: '' })
+    Object.assign(fake, { version: '9.2.1', held: undefined, mode: 'normal', vnetUses: '', reply: undefined })
+    fake.hidden.clear()
     fake.running.clear()
     fake.config.clear()
   }
@@ -145,31 +164,35 @@ test('SDN zone create, update and delete under the held lock', async t => {
   await t.test('a simple zone is created, updated and deleted with previews of what will change', async () => {
     reset()
     const { lockId, token, ref } = await takeLock()
-    const create = await confirmed('create', zones, { zone: 'zonea', type: 'simple', mtu: 1400, nodes: 'node-b,node-a', ...ref })
+    const create = await confirmed('create', zones, { zone: 'zonea', type: 'simple', mtu: 1400, nodes: 'node-b,node-a,node-b', ...ref })
     assert.equal(create.preview.value.privatePlan, true)
-    assert.deepEqual(create.preview.frame.payload, { before: null, after: { zone: 'zonea', type: 'simple', mtu: 1400, nodes: 'node-b,node-a' }, pending: null })
+    assert.equal(create.preview.value.visibility, 'unknown')
+    assert.deepEqual(create.preview.frame.payload, { before: null, after: { zone: 'zonea', type: 'simple', mtu: 1400, nodes: 'node-b,node-a,node-b' }, pending: null, visibility: 'unknown' })
     assert.ok(create.preview.value.warnings[0].messages.includes(staged))
+    assert.ok(create.preview.value.warnings[0].messages.some((message: string) => message.startsWith('HIDDEN ZONE: a zone this account cannot see may already use this ID.')))
     assert.equal(create.result.code, 0, JSON.stringify(create.result.value))
     assert.equal(create.result.value.status, 'success')
     const [post] = mutations(create.from)
     assert.equal(post!.path, '/api2/json/cluster/sdn/zones')
-    assert.deepEqual(Object.fromEntries(new URLSearchParams(post!.body)), { zone: 'zonea', type: 'simple', mtu: '1400', nodes: 'node-b,node-a', 'lock-token': token })
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(post!.body)), { zone: 'zonea', type: 'simple', mtu: '1400', nodes: 'node-b,node-a,node-b', 'lock-token': token })
     assert.equal(mutations(create.from).length, 1)
-    assert.deepEqual(fake.config.get('zonea'), { type: 'simple', mtu: '1400', nodes: 'node-b,node-a' })
+    assert.deepEqual(fake.config.get('zonea'), { type: 'simple', mtu: '1400', nodes: 'node-a,node-b' })
 
-    fake.running.set('zonea', { type: 'simple', mtu: '1400', nodes: 'node-b,node-a' })
+    fake.running.set('zonea', { type: 'simple', mtu: '1400', nodes: 'node-a,node-b' })
     const before = digest()
     const update = await confirmed('set', zone, { zone: 'zonea', mtu: 1450, delete: 'nodes', ...ref })
     // Response validation turns the numeric strings of the configuration into numbers.
-    assert.deepEqual(update.preview.frame.payload.before, { zone: 'zonea', type: 'simple', mtu: 1400, nodes: 'node-b,node-a' })
+    assert.deepEqual(update.preview.frame.payload.before, { zone: 'zonea', type: 'simple', mtu: 1400, nodes: 'node-a,node-b' })
+    assert.equal(update.preview.frame.payload.visibility, 'unknown')
     assert.deepEqual(update.preview.frame.payload.after, { zone: 'zonea', type: 'simple', mtu: 1450 })
-    assert.deepEqual(update.preview.frame.payload.pending, { zone: 'zonea', type: 'simple', mtu: 1400, nodes: 'node-b,node-a', digest: null })
+    assert.deepEqual(update.preview.frame.payload.pending, { zone: 'zonea', type: 'simple', mtu: 1400, nodes: 'node-a,node-b', digest: null })
     assert.equal(update.result.value.status, 'success', JSON.stringify(update.result.value))
     assert.deepEqual(Object.fromEntries(new URLSearchParams(mutations(update.from)[0]!.body)), { mtu: '1450', delete: 'nodes', digest: before, 'lock-token': token })
 
     const removal = await confirmed('delete', zone, { zone: 'zonea', ...ref })
     assert.ok(removal.preview.value.warnings[0].messages.some((message: string) => message.startsWith('ZONE DELETION')))
     assert.deepEqual(removal.preview.frame.payload.after, null)
+    assert.equal(removal.preview.value.visibility, 'unknown')
     assert.equal(removal.result.value.status, 'success')
     assert.deepEqual(mutations(removal.from).map(row => row.path), [`/api2/json/cluster/sdn/zones/zonea?lock-token=${token}`])
     assert.equal(fake.config.has('zonea'), false)
@@ -208,6 +231,7 @@ test('SDN zone create, update and delete under the held lock', async t => {
       ['create', zones, { zone: 'zoneb', type: 'vlan', bridge: 'vmbr0', 'bridge-disable-mac-learning': true, ...ref }],
       ['create', zones, { zone: 'zoneb', type: 'simple', ipam: 'netbox', ...ref }], ['create', zones, { zone: 'zoneb', type: 'simple', controller: 'ctl', ...ref }],
       ['set', zone, { zone: 'zonea', mtu: 1400, digest: 'a'.repeat(40), ...ref }], ['set', zone, { zone: 'zonea', delete: 'dns', ...ref }],
+      ['set', zone, { zone: 'zonea', mtu: 1400, delete: 'nodes,mtu', ...ref }],
       ['set', zone, { zone: 'zonea', 'release-lock': true, ...ref }], ['delete', zone, { zone: 'zonea', 'release-lock': true, ...ref }],
       ['create', zones, { zone: 'zoneb', type: 'simple', 'lock-token': token }], ['set', zone, { zone: 'zonea', mtu: 1400, 'lock-token': token }],
       ['delete', zone, { zone: 'zonea', 'lock-token': token }], ['create', zones, { zone: 'zoneb', type: 'simple' }],
@@ -240,6 +264,9 @@ test('SDN zone create, update and delete under the held lock', async t => {
     const reuse = await command('create', zones, { zone: 'zoned', type: 'simple', ...ref }, ['--preview'])
     assert.equal(reuse.code, 0, JSON.stringify(reuse.value))
     assert.equal(reuse.frame.payload.pending.state, 'deleted')
+    // Proxmox skips its digest check when the digest is empty, so the preview needs a real one.
+    fake.mode = 'empty-digest'
+    assert.equal(errorCode(await command('set', zone, { zone: 'zonex', mtu: 1400, ...ref }, ['--preview'])), 'INVALID_RESPONSE')
     assert.deepEqual(mutations(from), [])
   })
 
@@ -258,6 +285,21 @@ test('SDN zone create, update and delete under the held lock', async t => {
     assert.deepEqual(mutations(from).map(row => row.path.split('?')[0]), ['/api2/json/cluster/sdn/lock', '/api2/json/cluster/sdn/lock'])
   })
 
+  await t.test('a lock belongs to its cluster, so any profile on that origin may edit under it and no other cluster may', async () => {
+    reset()
+    const { lockId, ref } = await takeLock()
+    const from = requests.length, mark = other.length
+    assert.equal(errorCode(await command('create', zones, { zone: 'zonea', type: 'simple', ...ref }, ['--preview', '--profile', 'remote'])), 'SDN_LOCK_NOT_HELD')
+    const remote = await command('delete', lock, ref, ['--preview', '--profile', 'remote'])
+    assert.deepEqual(remote.value.session, [])
+    assert.deepEqual(other.slice(mark), ['GET /api2/json/version', 'GET /api2/json/version'])
+    const peer = await confirmed('create', zones, { zone: 'zonea', type: 'simple', ...ref }, ['--profile', 'peer'])
+    assert.equal(peer.result.value.status, 'success', JSON.stringify(peer.result.value))
+    assert.deepEqual(mutations(from).map(row => row.path), ['/api2/json/cluster/sdn/zones'])
+    const local = await command('delete', lock, ref, ['--preview'])
+    assert.deepEqual(local.value.session.map((row: Row) => [row.id === lockId ? 'lock' : row.operation, row.status]), [['lock', 'success'], [id('POST', zones), 'success']])
+  })
+
   await t.test('a changed staged object or pending view between preview and confirmation is refused', async () => {
     reset()
     const { ref } = await takeLock()
@@ -271,33 +313,67 @@ test('SDN zone create, update and delete under the held lock', async t => {
     }
   })
 
-  await t.test('a token Proxmox rejects fails once with nothing changed', async () => {
-    reset()
-    const { ref } = await takeLock()
-    fake.held = randomUUID()
-    minted.push(fake.held)
-    for (const [verb, route, api] of [['create', zones, { zone: 'zonea', type: 'simple' }], ['set', zone, { zone: 'zoneb', mtu: 1400 }], ['delete', zone, { zone: 'zoneb' }]] as const) {
+  await t.test('a token Proxmox rejects fails once with nothing changed, and the lock then counts as not held', async () => {
+    for (const [verb, route, api] of [['create', zones, { zone: 'zonea', type: 'simple' }], ['set', zone, { zone: 'zoneb', mtu: 1400 }],
+      ['delete', zone, { zone: 'zoneb' }], ['delete', lock, {}]] as const) {
+      reset()
+      const { ref } = await takeLock()
+      fake.held = randomUUID()
+      minted.push(fake.held)
       fake.config.set('zoneb', { type: 'simple' })
       const { preview, from, result } = await confirmed(verb, route, { ...api, ...ref })
-      assert.equal(errorCode(result), 'SDN_LOCK_TOKEN_REJECTED', `${verb}: ${JSON.stringify(result.value)}`)
-      assert.equal((await show(preview.value.id)).status, 'failed')
+      assert.equal(errorCode(result), 'SDN_LOCK_TOKEN_REJECTED', `${verb} ${route}: ${JSON.stringify(result.value)}`)
+      const record = await show(preview.value.id)
+      assert.deepEqual([record.status, record.refusal], ['failed', 'SDN_LOCK_TOKEN_REJECTED'])
       assert.equal(mutations(from).length, 1)
+      const mark = requests.length
+      assert.equal(errorCode(await command('set', zone, { zone: 'zoneb', mtu: 1400, ...ref }, ['--preview'])), 'SDN_LOCK_NOT_HELD', `${verb} ${route}`)
+      assert.deepEqual(mutations(mark), [])
     }
     assert.equal(fake.config.has('zonea'), false)
   })
 
-  await t.test('lost answers, other provider refusals and a skewed result stay uncertain without a retry', async () => {
-    for (const setup of [
-      () => { fake.mode = 'lost' },
-      () => { fake.vnetUses = 'zonea' },
-      () => { fake.mode = 'skew' },
-    ]) {
+  await t.test('exact provider refusals before the write fail with nothing changed', async () => {
+    for (const [setup, verb, route, api, code] of [
+      [() => { fake.config.set('zoneh', { type: 'vlan', bridge: 'vmbr9' }); fake.hidden.add('zoneh') }, 'create', zones, { zone: 'zoneh', type: 'simple' }, 'SDN_OBJECT_EXISTS'],
+      [() => { fake.mode = 'race' }, 'set', zone, { zone: 'zonea', mtu: 1400 }, 'SDN_CONFIGURATION_CHANGED'],
+      [() => { fake.vnetUses = 'zonea' }, 'delete', zone, { zone: 'zonea' }, 'SDN_OBJECT_IN_USE'],
+    ] as const) {
       reset()
       const { ref } = await takeLock()
       fake.config.set('zonea', { type: 'simple' })
       setup()
-      const [verb, route, api] = fake.vnetUses ? ['delete', zone, { zone: 'zonea' }] : ['set', zone, { zone: 'zonea', mtu: 1400 }]
-      const { from, result } = await confirmed(verb, route, { ...api, ...ref })
+      const { preview, from, result } = await confirmed(verb, route, { ...api, ...ref })
+      assert.equal(errorCode(result), code, JSON.stringify(result.value))
+      assert.match(String((result.value.error as Row).message), /Nothing was changed\.$/)
+      const record = await show(preview.value.id)
+      assert.deepEqual([record.status, record.refusal], ['failed', code])
+      assert.equal(mutations(from).length, 1)
+    }
+  })
+
+  await t.test('lost answers, similar or misplaced provider text and a skewed result stay uncertain without a retry', async () => {
+    const reply = (message: string, json: boolean | 'no-message' = true) => () => { fake.reply = { message, json } }
+    const changed = 'detected modified configuration - file changed by other user? Try again.\n'
+    const inUse = 'zone zonea is used by vnet vneta at /usr/share/perl5/PVE/Network/SDN/Zones/Plugin.pm line 149.\n'
+    for (const [setup, verb] of [
+      [() => { fake.mode = 'lost' }, 'set'], [() => { fake.mode = 'skew' }, 'set'],
+      [reply('update sdn zone object failed: something else went wrong\n'), 'set'],
+      [reply(`create sdn zone object failed: sdn zone object ID 'zoney' already defined\n`), 'create'],
+      [reply(`update sdn zone object failed: sdn zone object ID 'zonea' already defined\n`), 'set'],
+      [reply(`delete sdn zone object failed: ${changed}`), 'delete'], [reply(`update sdn zone object failed: ${changed.replace('\n', ' Later.\n')}`), 'set'],
+      [reply(`delete sdn zone object failed: ${inUse.replace(' at /usr/share/perl5/PVE/Network/SDN/Zones/Plugin.pm line 149.', '')}`), 'delete'],
+      [reply(`delete sdn zone object failed: ${inUse.replace('zone zonea', 'zone zoneq')}`), 'delete'], [reply(`update sdn zone object failed: ${inUse}`), 'set'],
+      [reply(`delete sdn zone failed: ${inUse}`), 'delete'], [reply(tokenRefusal('update'), 'no-message'), 'set'],
+    ] as const) {
+      reset()
+      const { ref } = await takeLock()
+      fake.config.set('zonea', { type: 'simple' })
+      const [route, api] = verb === 'create' ? [zones, { zone: 'zonez', type: 'simple' }] : verb === 'set' ? [zone, { zone: 'zonea', mtu: 1400 }] : [zone, { zone: 'zonea' }]
+      const preview = await command(verb, route, { ...api, ...ref }, ['--preview'])
+      setup()
+      const from = requests.length
+      const result = await command(verb, route, { ...api, ...ref }, ['--confirm', preview.value.confirmation])
       assert.equal(errorCode(result), 'WRITE_UNCERTAIN', JSON.stringify(result.value))
       assert.match(String((result.value.help as string[])[0]), /do not repeat the mutation/)
       assert.equal(mutations(from).length, 1)
@@ -376,6 +452,8 @@ test('SDN zone create, update and delete under the held lock', async t => {
     for (const token of minted) for (const text of [...publicText, ...stored]) {
       for (const form of [token, encodeURIComponent(token), Buffer.from(token).toString('base64')]) assert.equal(text.includes(form), false)
     }
-    for (const text of publicText) for (const fragment of ['invalid lock token', 'perl5', 'already defined', 'is used by vnet', 'modified configuration']) assert.equal(text.includes(fragment), false, fragment)
+    for (const text of publicText) for (const fragment of ['invalid lock token', 'perl5', 'already defined', 'is used by vnet', 'modified configuration', 'something else', 'vneta']) {
+      assert.equal(text.includes(fragment), false, fragment)
+    }
   })
 })

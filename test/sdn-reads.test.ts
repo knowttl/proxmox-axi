@@ -200,7 +200,7 @@ test('SDN discovery exposes only private reads of the admitted views and the loc
   assert.deepEqual(sdn.map(entry => entry.command).sort(), [...Object.keys(views).map(route => `get ${route}`), `get ${dryRun}`, ...arrays,
     'create /cluster/sdn/lock', 'delete /cluster/sdn/lock', 'create /cluster/sdn/zones', 'set /cluster/sdn/zones/{zone}', 'delete /cluster/sdn/zones/{zone}'].sort())
   const zoneFlags: Record<string, string[]> = { 'create /cluster/sdn/zones': ['api-bridge', 'api-ipam', 'api-mtu', 'api-nodes', 'api-type', 'api-zone'],
-    'set /cluster/sdn/zones/{zone}': ['api-bridge', 'api-delete', 'api-digest', 'api-ipam', 'api-mtu', 'api-nodes', 'api-zone'], 'delete /cluster/sdn/zones/{zone}': ['api-zone'] }
+    'set /cluster/sdn/zones/{zone}': ['api-bridge', 'api-delete', 'api-ipam', 'api-mtu', 'api-nodes', 'api-zone'], 'delete /cluster/sdn/zones/{zone}': ['api-zone'] }
   for (const entry of sdn) {
     assert.equal(entry.privateResult, true)
     const route = entry.command.split(' ')[1]!

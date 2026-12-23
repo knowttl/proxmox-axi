@@ -24341,6 +24341,9 @@
         "confirmationWarnings": [
           {
             "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "HIDDEN ZONE: a zone this account cannot see may already use this ID. Proxmox then refuses the create and nothing changes."
           }
         ],
         "reason": "Confirmed create of a simple or vlan SDN zone under the held SDN lock, with the token as a SecretRef. Other zone types, DNS, DHCP, controller and fabric settings are refused.",
@@ -24671,8 +24674,7 @@
           "nodes",
           "mtu",
           "ipam",
-          "delete",
-          "digest"
+          "delete"
         ],
         "requiredInputs": [
           "zone",
@@ -24746,7 +24748,7 @@
         },
         {
           "name": "digest",
-          "admitted": true,
+          "admitted": false,
           "sensitive": false
         },
         {
