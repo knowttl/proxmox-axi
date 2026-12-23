@@ -3688,6 +3688,18 @@
       }
     },
     {
+      "command": "network observe",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "api-node": "value",
+        "api-bridge": "value"
+      }
+    },
+    {
       "command": "home",
       "effect": "read",
       "flags": {

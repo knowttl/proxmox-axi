@@ -176,7 +176,10 @@ A denied read is never treated as empty.
 For each node, the apply preview reports privately:
 
 - The bridges and interfaces named in that node's `interfaces-diff`.
-- For VLAN zones, whether the zone `bridge` exists, whether it is VLAN aware, and whether it carries the node's management address, all from the issue 71 observation.
+- For VLAN zones, whether the zone `bridge` exists, whether it is VLAN aware, and whether it statically carries the node address, all from the issue 71 observation.
+  The node address is the IP that the cluster status gives for the resolved node name.
+  With a separate cluster network it is not the SSH, API or web address.
+  A bridge that does not carry it is not thereby safe to change.
   Anything that cannot be established is `unknown`, and VLAN zone apply is then refused.
   An unknown bridge never refuses a zone edit, only the apply.
 - A fixed warning that apply runs `ifreload -a` on every node (`Network.pm:936`) and that the provider does not report per-node failures.
