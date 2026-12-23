@@ -7764,21 +7764,39 @@
           "release": "legacy-8.2.7",
           "callable": false,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN controller view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/205"
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN controller view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/834"
         }
@@ -7894,12 +7912,18 @@
       "variants": [
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "node"
+            ],
+            "reason": "One node's pending SDN FRR and interfaces diffs, computed from the full configuration and delivered privately; it does not apply or reload anything."
           },
           "contract": "dist/contracts.json#/contracts/844"
         }
@@ -7938,12 +7962,21 @@
       "variants": [
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN fabric and fabric node view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/846"
         }
@@ -7960,12 +7993,21 @@
       "variants": [
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN fabric view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/847"
         }
@@ -8004,12 +8046,21 @@
       "variants": [
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN fabric node view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/852"
         }
@@ -8169,12 +8220,21 @@
       "variants": [
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN prefix list view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/866"
         }
@@ -8279,12 +8339,21 @@
       "variants": [
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN route-map entry view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/878"
         }
@@ -8347,21 +8416,39 @@
           "release": "legacy-8.2.7",
           "callable": false,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN VNet view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/221"
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN VNet view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/884"
         }
@@ -8545,21 +8632,41 @@
           "release": "legacy-8.2.7",
           "callable": false,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "vnet",
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN subnet view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/237"
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "vnet",
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN subnet view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/900"
         }
@@ -8611,21 +8718,39 @@
           "release": "legacy-8.2.7",
           "callable": false,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN zone view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/242"
         },
         {
           "release": "published-current",
-          "callable": false,
+          "callable": true,
           "policy": {
-            "effect": "unresolved",
-            "transport": "unresolved",
-            "secrets": "unresolved",
-            "reason": "Requires operation-specific effect, transport and secret review before admission."
+            "effect": "read",
+            "transport": "json",
+            "secrets": "private-result",
+            "releases": [
+              "published-current"
+            ],
+            "allowedInputs": [
+              "pending"
+            ],
+            "fixedInputs": {
+              "pending": true
+            },
+            "reason": "Pending SDN zone view only, delivered privately; the provider drops entries the caller cannot audit, so absence is never proof and visibility stays unknown."
           },
           "contract": "dist/contracts.json#/contracts/905"
         }

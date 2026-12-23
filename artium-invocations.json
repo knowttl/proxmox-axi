@@ -3741,6 +3741,119 @@
       }
     },
     {
+      "command": "ls /cluster/sdn/controllers",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "api-pending": "value"
+      }
+    },
+    {
+      "command": "ls /cluster/sdn/fabrics/fabric",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "api-pending": "value"
+      }
+    },
+    {
+      "command": "ls /cluster/sdn/fabrics/node",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "api-pending": "value"
+      }
+    },
+    {
+      "command": "ls /cluster/sdn/prefix-lists",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "api-pending": "value"
+      }
+    },
+    {
+      "command": "ls /cluster/sdn/route-maps/entries",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "api-pending": "value"
+      }
+    },
+    {
+      "command": "ls /cluster/sdn/vnets",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "api-pending": "value"
+      }
+    },
+    {
+      "command": "ls /cluster/sdn/vnets/{vnet}/subnets",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "api-pending": "value",
+        "api-vnet": "value"
+      }
+    },
+    {
+      "command": "ls /cluster/sdn/zones",
+      "effect": "read",
+      "privateResult": true,
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "session": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "api-pending": "value"
+      }
+    },
+    {
       "command": "ls /cluster/status",
       "effect": "read",
       "flags": {
@@ -11944,6 +12057,217 @@
       },
       "catalogues": [
         "legacy-8.2.7",
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/controllers",
+      "operationId": "OP-GET-6ddbde8691",
+      "method": "GET",
+      "path": "/cluster/sdn/controllers",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/dry-run",
+      "operationId": "OP-GET-c4f7b134f0",
+      "method": "GET",
+      "path": "/cluster/sdn/dry-run",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-node": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/fabrics/all",
+      "operationId": "OP-GET-f93253ae62",
+      "method": "GET",
+      "path": "/cluster/sdn/fabrics/all",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/fabrics/fabric",
+      "operationId": "OP-GET-bdcd6d302d",
+      "method": "GET",
+      "path": "/cluster/sdn/fabrics/fabric",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/fabrics/node",
+      "operationId": "OP-GET-1cdaaf3748",
+      "method": "GET",
+      "path": "/cluster/sdn/fabrics/node",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/prefix-lists",
+      "operationId": "OP-GET-b0d5b36325",
+      "method": "GET",
+      "path": "/cluster/sdn/prefix-lists",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/route-maps/entries",
+      "operationId": "OP-GET-bf5de594f5",
+      "method": "GET",
+      "path": "/cluster/sdn/route-maps/entries",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/vnets",
+      "operationId": "OP-GET-12842572b7",
+      "method": "GET",
+      "path": "/cluster/sdn/vnets",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/vnets/{vnet}/subnets",
+      "operationId": "OP-GET-565eaa5e06",
+      "method": "GET",
+      "path": "/cluster/sdn/vnets/{vnet}/subnets",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value",
+        "api-vnet": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
+        "published-current"
+      ]
+    },
+    {
+      "command": "get /cluster/sdn/zones",
+      "operationId": "OP-GET-001836b324",
+      "method": "GET",
+      "path": "/cluster/sdn/zones",
+      "effect": "read",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "catalogue": "value",
+        "limit": "value",
+        "fields": "value",
+        "full": "boolean",
+        "session": "value",
+        "api-pending": "value"
+      },
+      "privateResult": true,
+      "catalogues": [
         "published-current"
       ]
     },

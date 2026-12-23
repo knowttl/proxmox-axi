@@ -13,6 +13,9 @@ export function capability(version: string) {
     writeVerification: 'unverified' }
 }
 
+// Each view drops entries the caller cannot audit, so absence never proves that an object is missing.
+const sdnPendingViews = new Set(['/cluster/sdn/zones', '/cluster/sdn/vnets', '/cluster/sdn/vnets/{vnet}/subnets', '/cluster/sdn/controllers',
+  '/cluster/sdn/fabrics/all', '/cluster/sdn/fabrics/fabric', '/cluster/sdn/fabrics/node', '/cluster/sdn/prefix-lists', '/cluster/sdn/route-maps/entries'])
 const inventoryRoutes = new Set(['/nodes', '/cluster/resources', '/cluster/status', '/storage', '/nodes/{node}/qemu', '/nodes/{node}/lxc', '/nodes/{node}/storage', '/nodes/{node}/tasks'])
 
 function inventoryVisibility(path: string, permissions: unknown): string {
@@ -28,12 +31,17 @@ export function validateFields(contract: Contract, fields?: string[]): void {
   if (unknown.length) throw new Failure('INVALID_INPUT', `Unknown fields: ${unknown.join(', ')}.`, known.length ? `Available fields: ${known.join(', ')}.` : 'This response has no selectable fields.', 2)
 }
 
-export async function readOperation(credentials: Credentials, initial: Contract, values: Record<string, unknown>, explicitCatalogue?: string, fields?: string[]) {
+export async function readOperation(credentials: Credentials, initial: Contract, input: Record<string, unknown>, explicitCatalogue?: string, fields?: string[]) {
   if (initial.policy.transport !== 'json') throw new Failure('INVALID_INPUT', 'This operation requires managed transport.', 'Use proxmox-axi transfer --help.', 2)
   if (initial.policy.effect !== 'read') throw new Failure('WRITE_DISABLED', 'Operation requires the write execution policy.', 'Use create, set or delete with a preview and exact confirmation.')
-  if (initial.policy.allowedInputs && Object.keys(values).some(name => !initial.policy.allowedInputs!.includes(name))) {
+  if (initial.policy.allowedInputs && Object.keys(input).some(name => !initial.policy.allowedInputs!.includes(name))) {
     throw new Failure('CONTRACT_UNRESOLVED', 'Supplied read parameter branch has not been admitted.', 'Inspect the invocation schema and use reviewed inputs only.')
   }
+  const fixed = initial.policy.fixedInputs ?? {}
+  if (Object.entries(fixed).some(([name, value]) => Object.hasOwn(input, name) && input[name] !== value)) {
+    throw new Failure('INVALID_INPUT', 'Input conflicts with a fixed reviewed setting.', 'Inspect the operation policy and use its fixed settings.', 2)
+  }
+  const values = { ...input, ...fixed }
   // Validate before any version or permission request.
   buildPath(initial, values)
   const privateResult = initial.policy.secrets === 'private-result'
@@ -51,7 +59,7 @@ export async function readOperation(credentials: Credentials, initial: Contract,
   }
   if (!selected.callable) throw new Failure('CAPABILITY_UNSUPPORTED', 'Operation is not admitted for this target.', `Inspect proxmox-axi schema ${selected.method.toLowerCase()} ${selected.path}`)
   validateFields(selected, fields)
-  let visibility: string | undefined
+  let visibility: string | undefined = sdnPendingViews.has(selected.path) ? 'unknown' : undefined
   if (inventoryRoutes.has(selected.path)) {
     visibility = 'unknown'
     if (!explicitCatalogue) {

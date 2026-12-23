@@ -30,7 +30,8 @@ export function* routeCases(catalogues: Catalogue[], policy: OperationPolicy) {
   for (const catalogue of catalogues) for (const operation of catalogue.operations) {
     const review = policy.reviewed[routeKey(operation)] ?? policy.default
     const reviewedWrite = !!reviewWrite(operation)
-    const callable = policy.captureBindings[catalogue.release] === catalogue.captureSha256 && review.effect === 'read' && review.transport === 'json' && ['none', 'private-result'].includes(review.secrets) && operation.allowtoken !== 0
+    const callable = policy.captureBindings[catalogue.release] === catalogue.captureSha256 && review.effect === 'read' && review.transport === 'json' && ['none', 'private-result'].includes(review.secrets) && operation.allowtoken !== 0 &&
+      (!review.releases || review.releases.includes(catalogue.release))
     const privateResult = callable && review.secrets === 'private-result'
     const values: Record<string, unknown> = {}
     const properties = operation.parameters?.properties ?? {}
@@ -45,8 +46,9 @@ export function* routeCases(catalogues: Catalogue[], policy: OperationPolicy) {
       else if (schema.type === 'boolean') values[name] = false
       else values[name] = 'fixture'
     }
+    if (callable) Object.assign(values, review.fixedInputs)
     const variants = [{ branch: 'required', values }]
-    if (callable) for (const [name, schema] of Object.entries(properties)) if (schema.optional && (!review.allowedInputs || review.allowedInputs.includes(name))) {
+    if (callable) for (const [name, schema] of Object.entries(properties)) if (schema.optional && (!review.allowedInputs || review.allowedInputs.includes(name)) && !Object.hasOwn(review.fixedInputs ?? {}, name)) {
       if (schema.enum) for (const value of schema.enum) variants.push({ branch: `${name}=${value}`, values: { ...values, [name]: value } })
       else if (schema.type === 'boolean') for (const value of [false, true]) variants.push({ branch: `${name}=${value}`, values: { ...values, [name]: value } })
       else if (schema.type === 'integer') variants.push({ branch: `${name}=minimum`, values: { ...values, [name]: schema.minimum ?? 1 } })

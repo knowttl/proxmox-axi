@@ -3626,14 +3626,6 @@
       "contract": "dist/contracts.json#/contracts/204"
     },
     {
-      "id": "OP-GET-6ddbde8691",
-      "method": "GET",
-      "path": "/cluster/sdn/controllers",
-      "release": "legacy-8.2.7",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/205"
-    },
-    {
       "id": "OP-POST-2230849892",
       "method": "POST",
       "path": "/cluster/sdn/controllers",
@@ -3752,14 +3744,6 @@
       "release": "legacy-8.2.7",
       "admitted": false,
       "contract": "dist/contracts.json#/contracts/220"
-    },
-    {
-      "id": "OP-GET-12842572b7",
-      "method": "GET",
-      "path": "/cluster/sdn/vnets",
-      "release": "legacy-8.2.7",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/221"
     },
     {
       "id": "OP-POST-20aa5522d1",
@@ -3882,14 +3866,6 @@
       "contract": "dist/contracts.json#/contracts/236"
     },
     {
-      "id": "OP-GET-565eaa5e06",
-      "method": "GET",
-      "path": "/cluster/sdn/vnets/{vnet}/subnets",
-      "release": "legacy-8.2.7",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/237"
-    },
-    {
       "id": "OP-POST-e6fbe88465",
       "method": "POST",
       "path": "/cluster/sdn/vnets/{vnet}/subnets",
@@ -3920,14 +3896,6 @@
       "release": "legacy-8.2.7",
       "admitted": false,
       "contract": "dist/contracts.json#/contracts/241"
-    },
-    {
-      "id": "OP-GET-001836b324",
-      "method": "GET",
-      "path": "/cluster/sdn/zones",
-      "release": "legacy-8.2.7",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/242"
     },
     {
       "id": "OP-POST-a83dc227fc",
@@ -23667,14 +23635,6 @@
       "contract": "dist/contracts.json#/contracts/833"
     },
     {
-      "id": "OP-GET-6ddbde8691",
-      "method": "GET",
-      "path": "/cluster/sdn/controllers",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/834"
-    },
-    {
       "id": "OP-POST-2230849892",
       "method": "POST",
       "path": "/cluster/sdn/controllers",
@@ -23747,36 +23707,12 @@
       "contract": "dist/contracts.json#/contracts/843"
     },
     {
-      "id": "OP-GET-c4f7b134f0",
-      "method": "GET",
-      "path": "/cluster/sdn/dry-run",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/844"
-    },
-    {
       "id": "OP-GET-b6a6ab653e",
       "method": "GET",
       "path": "/cluster/sdn/fabrics",
       "release": "published-current",
       "admitted": false,
       "contract": "dist/contracts.json#/contracts/845"
-    },
-    {
-      "id": "OP-GET-f93253ae62",
-      "method": "GET",
-      "path": "/cluster/sdn/fabrics/all",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/846"
-    },
-    {
-      "id": "OP-GET-bdcd6d302d",
-      "method": "GET",
-      "path": "/cluster/sdn/fabrics/fabric",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/847"
     },
     {
       "id": "OP-POST-83171e3a6e",
@@ -23809,14 +23745,6 @@
       "release": "published-current",
       "admitted": false,
       "contract": "dist/contracts.json#/contracts/851"
-    },
-    {
-      "id": "OP-GET-1cdaaf3748",
-      "method": "GET",
-      "path": "/cluster/sdn/fabrics/node",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/852"
     },
     {
       "id": "OP-GET-9ce120db32",
@@ -23923,14 +23851,6 @@
       "contract": "dist/contracts.json#/contracts/865"
     },
     {
-      "id": "OP-GET-b0d5b36325",
-      "method": "GET",
-      "path": "/cluster/sdn/prefix-lists",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/866"
-    },
-    {
       "id": "OP-POST-56d75608c9",
       "method": "POST",
       "path": "/cluster/sdn/prefix-lists",
@@ -24019,14 +23939,6 @@
       "contract": "dist/contracts.json#/contracts/877"
     },
     {
-      "id": "OP-GET-bf5de594f5",
-      "method": "GET",
-      "path": "/cluster/sdn/route-maps/entries",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/878"
-    },
-    {
       "id": "OP-POST-12d9935db0",
       "method": "POST",
       "path": "/cluster/sdn/route-maps/entries",
@@ -24065,14 +23977,6 @@
       "release": "published-current",
       "admitted": false,
       "contract": "dist/contracts.json#/contracts/883"
-    },
-    {
-      "id": "OP-GET-12842572b7",
-      "method": "GET",
-      "path": "/cluster/sdn/vnets",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/884"
     },
     {
       "id": "OP-POST-20aa5522d1",
@@ -24195,14 +24099,6 @@
       "contract": "dist/contracts.json#/contracts/899"
     },
     {
-      "id": "OP-GET-565eaa5e06",
-      "method": "GET",
-      "path": "/cluster/sdn/vnets/{vnet}/subnets",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/900"
-    },
-    {
       "id": "OP-POST-e6fbe88465",
       "method": "POST",
       "path": "/cluster/sdn/vnets/{vnet}/subnets",
@@ -24233,14 +24129,6 @@
       "release": "published-current",
       "admitted": false,
       "contract": "dist/contracts.json#/contracts/904"
-    },
-    {
-      "id": "OP-GET-001836b324",
-      "method": "GET",
-      "path": "/cluster/sdn/zones",
-      "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/905"
     },
     {
       "id": "OP-POST-a83dc227fc",
