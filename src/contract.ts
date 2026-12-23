@@ -33,7 +33,7 @@ export interface Contract {
   description: string
   parameters: VendorSchema
   returns: VendorSchema
-  policy: { effect: string, transport: string, secrets: string, reason: string,
+  policy: { effect: string, transport: string, secrets: string, reason: string, releases?: string[],
     allowedInputs?: string[], requiredInputs?: string[], sensitiveInputs?: string[], outputFields?: string[], inputPatterns?: Record<string, string>, inputFormats?: Record<string, string>,
     inputCases?: { requiredInputs?: string[], forbiddenInputs?: string[], requiredValues?: Record<string, string | number | boolean>, inputPatterns?: Record<string, string> }[],
     fixedInputs?: Record<string, string | number | boolean>, reconciliation?: { kind: string, path?: string, reason: string },

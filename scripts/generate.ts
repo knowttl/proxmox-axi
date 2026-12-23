@@ -96,7 +96,8 @@ const keys = new Set(catalogues.flatMap(catalogue => catalogue.operations.map(ro
 if (keys.size !== 681 || Object.keys(policy.reviewed).some(key => !keys.has(key))) throw new Error('Policy route coverage mismatch')
 const contracts = catalogues.flatMap(catalogue => catalogue.operations.map(operation => {
   const review: Contract['policy'] = (policy.reviewed[routeKey(operation)] ?? reviewWrite(operation) ?? policy.default) as Contract['policy']
-  const callable = policy.captureBindings[catalogue.release] === catalogue.captureSha256 && ['read', 'write', 'batch'].includes(review.effect) && ['json', 'managed'].includes(review.transport) && ['none', 'input-refs', 'private-result'].includes(review.secrets)
+  const callable = policy.captureBindings[catalogue.release] === catalogue.captureSha256 && ['read', 'write', 'batch'].includes(review.effect) && ['json', 'managed'].includes(review.transport) && ['none', 'input-refs', 'private-result'].includes(review.secrets) &&
+    (!review.releases || review.releases.includes(catalogue.release))
   const id = operations.find(item => routeKey(item) === routeKey(operation))?.id ?? `OP-${operation.method}-${createHash('sha256').update(routeKey(operation)).digest('hex').slice(0, 10)}`
   const api = parameterSchema({ ...operation.parameters,
     properties: Object.fromEntries(Object.entries(parameterProperties(operation.parameters, review.allowedInputs, review.inputFormats)).filter(([name]) =>
