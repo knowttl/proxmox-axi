@@ -80,9 +80,12 @@ The result of a rollback or apply states that the lock is still held and names t
 `lock-token` is accepted only as an env or file SecretRef, through the existing `sensitiveInputs` path in `src/writes.ts`, on every operation that takes it.
 A literal value is refused locally before any request, and the resolved token is registered for redaction before anything is printed or journaled.
 `digest` is never a caller input.
-The tool reads it from the observation and binds it in the preview.
+The tool reads it from the staged collection without `pending`, because the pending view carries no digest, and binds it in the preview.
+It covers the whole staged file of that object type, not one object.
 Every zone, VNet and subnet write operation requires `lock-token` as well as the inputs in the table.
-An update must restate every set field the caller means to keep, and its `delete` input names only allowed keys.
+A zone update merges the named fields into the staged zone, so omitted fields are kept, and only its `delete` input removes fields.
+`delete` names only allowed keys.
+The VNet and subnet handlers are checked for the same behaviour before their phases are built.
 Deleting the `tag` of a VNet is a tag change under D5.
 
 ## Observation
