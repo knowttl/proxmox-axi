@@ -1,7 +1,8 @@
 import type { IncomingMessage } from 'node:http'
 import type { PrivateResults } from './private-results.js'
 
-export type LockRefusal = 'invalid-lock-token' | 'pending-changes' | 'modified-configuration' | 'object-exists' | 'object-in-use'
+export type LockRefusal = 'invalid-lock-token' | 'pending-changes' | 'modified-configuration' | 'zone-exists' | 'zone-in-use' | 'vnet-exists' |
+  'vnet-has-subnets' | 'zone-change-has-subnets' | 'vlanaware-has-subnets' | 'tag-in-use' | 'tag-refused'
 
 export class Failure extends Error {
   // Set only from the exact pve-manager reply that the named interface is absent from the parsed file.
@@ -22,19 +23,27 @@ export function httpFailure(status: number, operation: 'Request' | 'Transfer'): 
 }
 
 // pve-network lock_sdn_config dies before running the operation, and the lock handler dies before creating a token.
-// The zone handlers die on a changed digest, an existing ID and a VNet using the zone before they write the configuration.
+// The zone and VNet handlers raise these inside the locked step before they write the configuration.
 // Perl appends the source location to a message without a newline, the JSON message keeps its newline and the status line keeps only the first line.
+// A parameter exception is stringified by lock_sdn_domain into its status line and one line per field, so its status line alone matches nothing.
 const sdnId = '[A-Za-z][A-Za-z0-9]{1,7}', perl = (file: string) => ` at /usr/share/perl5/PVE/${file.replaceAll('.', '\\.')} line [0-9]{1,6}\\.`
+const parameter = (field: string, text: string) => new RegExp(`^400 Parameter verification failed\\.\\n${field}: ${text}$`)
 const refusals: [LockRefusal, RegExp][] = [
   ['invalid-lock-token', new RegExp(`^invalid lock token provided!${perl('Network/SDN.pm')}$`)],
   ['pending-changes', new RegExp(`^configuration has pending changes${perl('API2/Network/SDN.pm')}$`)],
   ['modified-configuration', /^detected modified configuration - file changed by other user\? Try again\.$/],
-  ['object-exists', new RegExp(`^sdn zone object ID '(${sdnId})' already defined$`)],
-  ['object-in-use', new RegExp(`^zone (${sdnId}) is used by vnet ${sdnId}${perl('Network/SDN/Zones/Plugin.pm')}$`)],
+  ['zone-exists', new RegExp(`^sdn zone object ID '(${sdnId})' already defined$`)],
+  ['zone-in-use', new RegExp(`^zone (${sdnId}) is used by vnet ${sdnId}${perl('Network/SDN/Zones/Plugin.pm')}$`)],
+  ['vnet-exists', new RegExp(`^sdn vnet object ID '(${sdnId})' already defined$`)],
+  ['vnet-has-subnets', parameter('vnet', "Can't delete vnet if subnets exists")],
+  ['zone-change-has-subnets', parameter('zone', "can't change zone if subnets exist")],
+  ['vlanaware-has-subnets', parameter('vlanaware', 'vlanaware vnet is not compatible with subnets')],
+  ['tag-in-use', parameter('tag', `tag [1-9][0-9]{0,7} already exist in vnet ${sdnId}`)],
+  ['tag-refused', parameter('tag', '(?:missing vlan tag|vlan tag max value is 4096|vlan tag is not allowed on simple zone)')],
 ]
 function lockRefusal(status: number, message: unknown): Failure['lockRefusal'] {
   if (status !== 500 || typeof message !== 'string') return
-  const match = /^([A-Za-z][A-Za-z ]{0,79}): ([^\n]{1,200})\n?$/.exec(message)
+  const match = /^([A-Za-z][A-Za-z ]{0,79}): ([^\n]{1,200}(?:\n[^\n]{1,200})?)\n?$/.exec(message)
   for (const [reason, pattern] of match ? refusals : []) {
     const found = pattern.exec(match![2]!)
     if (found) return { context: match![1]!, reason, ...(found[1] ? { subject: found[1] } : {}) }
@@ -50,7 +59,12 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
   try {
     for await (const chunk of response) {
       bytes += chunk.length
-      if (bytes > 65536) { response.destroy(); return failure }
+      if (bytes > 65536) {
+        // An oversized body is never read, so it cannot confirm a refusal from the status line.
+        response.destroy()
+        delete failure.lockRefusal
+        return failure
+      }
       chunks.push(Buffer.from(chunk))
     }
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))

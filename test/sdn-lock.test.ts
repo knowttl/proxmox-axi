@@ -44,7 +44,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
   await writeFile(caFile, await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url)), { mode: 0o600 })
   const fake = { version: '9.2.1', held: undefined as string | undefined, visiblePending: false as boolean | 'values-only', hiddenPending: false, mtu: 1500,
     mode: 'normal' as 'normal' | 'lost' | 'forbidden' | 'forbidden-read', oversized: false,
-    reply: undefined as { message: string, json: boolean } | undefined }
+    reply: undefined as { message: string, json: boolean | 'oversized' } | undefined }
   const minted: string[] = []
   const requests: { method: string, path: string, body: string }[] = []
   const server = createServer({ key: await readFile(new URL('../../test/fixtures/localhost-key.pem', import.meta.url)), cert: await readFile(caFile) }, (request, response) => {
@@ -54,8 +54,8 @@ test('SDN lock and token release through the packaged CLI', async t => {
       const url = new URL(request.url!, 'https://fake.invalid'), route = url.pathname.replace('/api2/json', '')
       requests.push({ method: request.method!, path: `${url.pathname}${url.search}`, body })
       const send = (status: number, value: unknown) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
-      const refuse = (message: string, json = true) => response.writeHead(500, message.split('\n')[0], { 'Content-Type': 'application/json' })
-        .end(json ? JSON.stringify({ data: null, message }) : 'not json')
+      const refuse = (message: string, json: boolean | 'oversized' = true) => response.writeHead(500, message.split('\n')[0], { 'Content-Type': 'application/json' })
+        .end(json === 'oversized' ? JSON.stringify({ data: null, message, padding: 'x'.repeat(70_000) }) : json ? JSON.stringify({ data: null, message }) : 'not json')
       if (route === '/version' || route === '/nodes/node-a/version') return send(200, { data: { version: fake.version, release: 'synthetic', repoid: 'synthetic' } })
       if (route === lock) {
         if (fake.mode === 'forbidden') return send(403, {})
@@ -106,7 +106,9 @@ test('SDN lock and token release through the packaged CLI', async t => {
     assert.equal(stderr, '')
     publicText.push(stdout)
     if (bytes.length) assert.equal(bytes.readUInt32BE(0), bytes.length - 4)
-    return { code, value: JSON.parse(stdout), frame: bytes.length ? JSON.parse(bytes.subarray(4).toString()) : undefined }
+    // A flag refused while the arguments are parsed is printed before --format is read, so it stays TOON text.
+    const value = stdout.startsWith('{') ? JSON.parse(stdout) : { raw: stdout }
+    return { code, value, frame: bytes.length ? JSON.parse(bytes.subarray(4).toString()) : undefined }
   }
   let bodies = 0
   const command = async (verb: string, route: string, api: Row, flags: string[], privateResult = true) => {
@@ -231,7 +233,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
       assert.equal(literal.value.error.code, 'INVALID_INPUT')
     }
     const flag = await run(['delete', lock, '--api-lock-token', fake.held, '--preview'])
-    assert.equal(flag.value.error.code, 'INVALID_INPUT')
+    assert.match(String(flag.value.raw), /code: INVALID_INPUT\n  message: Secret arguments are not accepted/)
     const forced = await command('delete', lock, { ...await tokenRef(fake.held), force: true }, ['--preview'])
     assert.equal(forced.value.error.code, 'CONTRACT_UNRESOLVED')
     const forcedFlag = await run(['delete', lock, '--api-force', '1', '--preview'])
@@ -275,7 +277,9 @@ test('SDN lock and token release through the packaged CLI', async t => {
 
   await t.test('similar text, or a refusal for another operation, stays uncertain', async () => {
     const token = await tokenRef(randomUUID())
-    for (const [verb, api, message] of [
+    for (const [verb, api, message, json = true] of [
+      // A body over the read limit is never parsed, so its status line alone cannot prove a refusal.
+      ['create', {}, tokenRefusal(acquire), 'oversized'],
       ['create', {}, tokenRefusal(acquire).replace('provided!', 'provided')],
       ['create', {}, tokenRefusal(acquire).replace('/PVE/Network/', '/PVE/API2/Network/')],
       ['create', {}, `cfs-lock 'domain-sdn' error: got lock request timeout\n`],
@@ -286,7 +290,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
       ['delete', token, `${release}: invalid lock token provided! at /usr/share/perl5/PVE/Network/SDN.pm line 305.\nextra\n`],
     ] as const) {
       reset()
-      fake.reply = { message, json: true }
+      fake.reply = { message, json }
       const { result, from } = await confirmed(verb, lock, api)
       assert.equal(result.value.error.code, 'WRITE_UNCERTAIN', message)
       assert.equal((await show(result.value.error.message.match(/journal ([0-9a-f-]{36})/)[1])).status, 'uncertain')

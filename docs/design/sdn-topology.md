@@ -85,8 +85,33 @@ It covers the whole staged file of that object type, not one object.
 Every zone, VNet and subnet write operation requires `lock-token` as well as the inputs in the table.
 A zone update merges the named fields into the staged zone, so omitted fields are kept, and only its `delete` input removes fields.
 `delete` names only allowed keys.
-The VNet and subnet handlers are checked for the same behaviour before their phases are built.
+The subnet handlers are checked for the same behaviour before their phase is built.
 Deleting the `tag` of a VNet is a tag change under D5.
+
+### VNet handlers
+
+Read in `API/Vnets.pm`, `VnetPlugin.pm` and the simple and vlan zone plugins at `1dd2e3c`:
+
+- An update merges the named fields into the staged VNet and removes only the `delete` keys, as for zones.
+  `delete` may name `tag`, `alias`, `vlanaware` and `isolate-ports`, and `zone` is a required option that cannot be deleted.
+- The digest is checked first inside the locked step, before any other check.
+- Update and delete check `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` with the zone of the staged VNet, outside the lock, so a 403 changes nothing.
+  Proxmox does not check the target zone when an update moves the VNet, and the tool adds no rule for it.
+- A create is refused only by an ID in the staged file, so a create may reuse the ID of a VNet whose deletion is pending, and the pending view then shows the running entry with state `deleted`.
+- Every VNet stores `type: vnet`, and a VNet in a simple zone gets a generated `mac` on create and on update when it has none.
+- The refusals in [Provider refusals](#provider-refusals) are raised inside the locked step before the configuration is written.
+  Each parameter refusal is a `PVE::Exception` that `lock_sdn_domain` stringifies into `<prefix>: 400 Parameter verification failed.` and one line per field (pve-common `Exception.pm:98-123`), so it arrives as HTTP 500, and its status line alone matches nothing.
+- A VNet belongs to a zone that must be visible and of type `simple` or `vlan`, for the zone of the staged VNet and for the zone an update moves it to.
+
+### Guest references
+
+The D5 gate runs for a VNet delete and for an update that changes or deletes `zone` or `tag`, at preview and again at confirmation.
+It lists the guests this account can see with `GET /cluster/resources` of type `vm`, on every node, running or stopped, templates included.
+For each guest it reads `GET /nodes/{node}/qemu/{vmid}/pending` or `GET /nodes/{node}/lxc/{vmid}/pending`, which lists the current and pending value of every key.
+A `net<n>` key whose current or pending value has `bridge=<vnet>` is a reference, and a pending delete still counts until it is applied.
+A guest whose configuration read is denied or fails refuses the gate, because an unread guest is never treated as free of references, and the error names only the guest type.
+Snapshot configurations are not read, so a rollback can restore a NIC on a VNet that no longer exists.
+An alias or `vlanaware` change does not run the gate.
 
 ## Observation
 
@@ -259,11 +284,15 @@ The tool matches only this exact shape with the prefix of the operation it sent,
 | Lock, invalid token | `SDN_LOCK_HELD` | Another session holds the lock and nothing changed. Wait for its holder or find out who it is. |
 | Lock, pending changes | `SDN_PENDING` | Changes are pending, possibly hidden from this account, and nothing changed. |
 | Release or later edit, invalid token | `SDN_LOCK_TOKEN_REJECTED` | The token does not hold the lock and nothing changed. |
-| Zone update, `detected modified configuration` (pve-common `Tools.pm:868-874`) | `SDN_CONFIGURATION_CHANGED` | The staged file changed after the preview and nothing changed. |
+| Zone or VNet update, `detected modified configuration` (pve-common `Tools.pm:868-874`) | `SDN_CONFIGURATION_CHANGED` | The staged file changed after the preview and nothing changed. |
 | Zone create, `sdn zone object ID '<id>' already defined` for the sent ID | `SDN_OBJECT_EXISTS` | The ID is taken, possibly by a zone this account cannot see, and nothing changed. |
 | Zone delete, `zone <id> is used by vnet <vnet>` for the sent ID (`Zones/Plugin.pm:143-152`) | `SDN_OBJECT_IN_USE` | A VNet, possibly hidden, uses the zone and nothing changed. |
+| VNet create, `sdn vnet object ID '<id>' already defined` for the sent ID | `SDN_OBJECT_EXISTS` | The ID is taken, possibly by a VNet this account cannot see, and nothing changed. |
+| VNet create or update, `tag <n> already exist in vnet <vnet>` | `SDN_TAG_IN_USE` | Another VNet of the zone, possibly hidden, uses the tag and nothing changed. |
+| VNet create or update, a tag on a simple zone, or a vlan zone tag that is missing or over 4096 | `SDN_TAG_REFUSED` | The tag does not fit the zone type and nothing changed. |
+| VNet delete, zone change or `vlanaware` while subnets exist | `SDN_SUBNETS_EXIST` | The VNet has subnets, possibly hidden, and nothing changed. |
 
-The zone handlers raise the last three inside the locked step before they write the configuration (`API/Zones.pm`).
+The zone and VNet handlers raise every refusal after the first three inside the locked step before they write the configuration (`API/Zones.pm`, `API/Vnets.pm`).
 pve-common is read at `defd246`, its head when the pve-manager pin was made.
 
 Every other HTTP 500, a timeout and a broken connection stay uncertain.

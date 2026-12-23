@@ -81,7 +81,7 @@ export async function main(args: string[]): Promise<void> {
       const argument = args[index]!
       if (!argument.startsWith('-')) { positional.push(argument); continue }
       if (!flags.includes(argument) && !argument.startsWith('--api-')) throw usage('Unknown flag; valid flags: --config, --profile, --format, --catalogue, --body-file, --api-<parameter>, --help.')
-      if (/^--api-(?:password|cipassword|token|ticket|otp|secret|api-key|private-key|vncticket|csrf-prevention-token)$/.test(argument)) throw usage('Secret arguments are not accepted; use a protected credential reference or the operation-specific private input contract.')
+      if (/^--api-(?:password|cipassword|token|lock-token|ticket|otp|secret|api-key|private-key|vncticket|csrf-prevention-token)$/.test(argument)) throw usage('Secret arguments are not accepted; use a protected credential reference or the operation-specific private input contract.')
       if (argument === '--help' || argument === '--full' || argument === '--preview' || argument === '--raw') { options[argument === '--help' ? 'help' : argument] = 'true'; continue }
       const value = args[++index]
       if (!value || value.startsWith('--') || (value.startsWith('-') && value !== '-' && !argument.startsWith('--api-'))) throw usage('A flag value is required.')
