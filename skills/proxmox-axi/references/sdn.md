@@ -26,5 +26,31 @@ The dry-run returns one node's pending FRR and `interfaces.d/sdn` diffs, compute
 Read each node separately, and treat a failed node as unknown rather than as an empty diff.
 A view or diff larger than one 65536-byte private frame is refused with `OUTPUT_LIMIT`, never truncated or split.
 
-SDN lock, lock release, zone, VNet and subnet changes, rollback and apply remain refused, including through batches.
+## SDN global lock
+
+The lock blocks every other SDN edit in the cluster, including GUI edits, until it is released.
+Take it and release it for `published-current` targets only, each with a preview and an exact confirmation, and with the inherited private result pipe.
+
+```sh
+proxmox-axi create '/cluster/sdn/lock' --profile '<profile>' --preview
+proxmox-axi create '/cluster/sdn/lock' --profile '<profile>' --confirm '<confirmation>'
+proxmox-axi delete '/cluster/sdn/lock' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+proxmox-axi delete '/cluster/sdn/lock' --body-file '<absolute-protected-request-file>' --profile '<profile>' --confirm '<confirmation>'
+```
+
+The lock preview reads every pending view and refuses with `SDN_PENDING` when a visible entry is pending.
+The lock is always requested with `allow-pending` false, so Proxmox also refuses it when a pending change is hidden from this account.
+Proxmox reports that refusal like any other failure, so the outcome is recorded as uncertain.
+The confirmed lock delivers its token as the private result payload and never prints or journals it.
+Store the token in a protected file at once, because every later SDN change and the release need it.
+The release request file names it only as a SecretRef, for example `{"lock-token":{"file":"<absolute-protected-token-file>"}}`.
+A literal token is refused before any request.
+The release preview lists the journaled operations taken with the same token, and warns when no successful lock in this journal returned it.
+Forced release and `allow-pending` true are refused.
+
+A lost lock response is uncertain and never retried.
+A lock may then be held with a token nobody has, and this tool cannot clear it.
+Clearing it needs a forced `DELETE /cluster/sdn/lock` outside this tool, with `SDN.Allocate` on `/sdn`, after checking with every other possible lock holder, followed by a review of every pending view.
+
+Zone, VNet and subnet changes, rollback and apply remain refused, including through batches.
 Do not bypass a refusal or infer that inspection makes a later change or apply safe.

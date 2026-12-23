@@ -140,7 +140,7 @@ export async function journalOperation(credentials: Credentials, command: string
       current.observation = { ...observation, ...(taskUnavailable ? { task: inconclusive() } : {}) }
     }))
   }
-  const { owner, fingerprint, check, ...safe } = record
+  const { owner, fingerprint, check, session, ...safe } = record
   return { journal: { ...safe, children: publicChildren(record.children) } }
 }
 

@@ -23839,16 +23839,134 @@
       "method": "DELETE",
       "path": "/cluster/sdn/lock",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/864"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/864",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require"
+        },
+        "allowedInputs": [
+          "lock-token"
+        ],
+        "requiredInputs": [
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "confirmationWarnings": [
+          {
+            "message": "SDN LOCK RELEASE: anyone with SDN.Allocate on /sdn can edit the pending SDN configuration once the lock is gone."
+          }
+        ],
+        "reason": "Confirmed token release of the SDN global lock with the token as a SecretRef. Forced release is refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost or refused release may leave the lock held. Never retry automatically. Preview the release again with the same token SecretRef."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network SDN.pm lock and release_lock, and Network/SDN.pm global lock token handling."
+      },
+      "inputs": [
+        {
+          "name": "force",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-POST-c1fe2911ce",
       "method": "POST",
       "path": "/cluster/sdn/lock",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/865"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/865",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "mint"
+        },
+        "allowedInputs": [
+          "allow-pending"
+        ],
+        "fixedInputs": {
+          "allow-pending": false
+        },
+        "confirmationWarnings": [
+          {
+            "message": "SDN LOCK: blocks every other SDN edit in the cluster, including GUI edits, until this token is released."
+          },
+          {
+            "message": "The lock token is delivered only on the private result pipe. Store it in a protected file, because every later SDN change and the release need it."
+          },
+          {
+            "message": "LOST RESPONSE: a lock may then be held with a token nobody has. This tool refuses forced release, so only a forced release outside it, agreed with every other possible lock holder, clears it."
+          }
+        ],
+        "reason": "Confirmed SDN global lock with allow-pending fixed to false, so the provider refuses while anything is pending. The token is a protected result delivered only privately.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost lock response may leave a lock whose token nobody holds. Never retry. Clearing it needs a forced DELETE /cluster/sdn/lock with SDN.Allocate on /sdn outside this tool, after checking with every other possible lock holder, then a review of every pending view."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "string"
+        },
+        "source": "Pinned pve-network SDN.pm lock and release_lock, and Network/SDN.pm global lock token handling."
+      },
+      "inputs": [
+        {
+          "name": "allow-pending",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "string",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-POST-56d75608c9",

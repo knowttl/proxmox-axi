@@ -19,6 +19,26 @@ const pool = new Set(['create_pool', 'update_pool', 'delete_pool'])
 export function reviewWrite(operation: Operation) {
   const { path, method } = operation
   const name = operation.vendorMetadata.name
+  if (path === '/cluster/sdn/lock' && operation.allowtoken !== 0 && ((method === 'POST' && name === 'lock') || (method === 'DELETE' && name === 'release_lock'))) {
+    const acquire = method === 'POST'
+    return { effect: 'write', transport: 'json', secrets: 'private-result', releases: ['published-current'],
+      stateBinding: { kind: 'sdn', lockToken: acquire ? 'mint' : 'require' },
+      ...(acquire ? { allowedInputs: ['allow-pending'], fixedInputs: { 'allow-pending': false } } :
+        { allowedInputs: ['lock-token'], requiredInputs: ['lock-token'], sensitiveInputs: ['lock-token'] }),
+      confirmationWarnings: acquire ? [
+        { message: 'SDN LOCK: blocks every other SDN edit in the cluster, including GUI edits, until this token is released.' },
+        { message: 'The lock token is delivered only on the private result pipe. Store it in a protected file, because every later SDN change and the release need it.' },
+        { message: 'LOST RESPONSE: a lock may then be held with a token nobody has. This tool refuses forced release, so only a forced release outside it, agreed with every other possible lock holder, clears it.' },
+      ] : [
+        { message: 'SDN LOCK RELEASE: anyone with SDN.Allocate on /sdn can edit the pending SDN configuration once the lock is gone.' },
+      ],
+      reason: acquire ? 'Confirmed SDN global lock with allow-pending fixed to false, so the provider refuses while anything is pending. The token is a protected result delivered only privately.' :
+        'Confirmed token release of the SDN global lock with the token as a SecretRef. Forced release is refused.',
+      reconciliation: { kind: 'none', reason: acquire ?
+        'A lost lock response may leave a lock whose token nobody holds. Never retry. Clearing it needs a forced DELETE /cluster/sdn/lock with SDN.Allocate on /sdn outside this tool, after checking with every other possible lock holder, then a review of every pending view.' :
+        'A lost or refused release may leave the lock held. Never retry automatically. Preview the release again with the same token SecretRef.' },
+      privileges: operation.permissions, response: operation.returns, source: 'Pinned pve-network SDN.pm lock and release_lock, and Network/SDN.pm global lock token handling.' }
+  }
   if (operation.allowtoken !== 0 && ((method === 'POST' && path === '/cluster/firewall/groups' && name === 'create_security_group') ||
     (method === 'DELETE' && path === '/cluster/firewall/groups/{group}' && name === 'delete_security_group'))) {
     return { effect: 'write', transport: 'json', secrets: 'private-result', allowedInputs: ['group', ...(method === 'POST' ? ['comment'] : [])],
