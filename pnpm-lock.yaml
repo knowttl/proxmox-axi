@@ -14,13 +14,13 @@ importers:
       '@toon-format/toon':
         specifier: 2.3.1
         version: 2.3.1
-      ajv:
-        specifier: 8.20.0
-        version: 8.20.0
     devDependencies:
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       typescript:
         specifier: 5.9.3
         version: 5.9.3
