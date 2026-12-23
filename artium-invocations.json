@@ -667,6 +667,24 @@
       }
     },
     {
+      "command": "delete /cluster/sdn/lock",
+      "operationId": "OP-DELETE-643ace2bcf",
+      "method": "DELETE",
+      "path": "/cluster/sdn/lock",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value"
+      }
+    },
+    {
       "command": "delete /nodes/{node}/firewall/rules/{pos}",
       "operationId": "OP-DELETE-1f2b438113",
       "method": "DELETE",
@@ -1214,6 +1232,23 @@
         "api-source": "value",
         "api-sport": "value",
         "api-type": "value"
+      }
+    },
+    {
+      "command": "create /cluster/sdn/lock",
+      "operationId": "OP-POST-c1fe2911ce",
+      "method": "POST",
+      "path": "/cluster/sdn/lock",
+      "sensitiveInputs": [],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-allow-pending": "value"
       }
     },
     {

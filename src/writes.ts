@@ -7,6 +7,7 @@ import { Failure } from './errors.js'
 import { Journal, publicChildren, reconciliationValue, type JournalRecord } from './journal.js'
 import { resultBinding } from './private-results.js'
 import { prepareRules, verifyRules } from './firewall-rules.js'
+import { documentedPrivilege, lockSession, prepareSdn, sdnRefusal } from './sdn.js'
 
 interface Invocation {
   contract: Contract
@@ -139,6 +140,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     buildPath(selectContract('GET', '/nodes/{node}/version', 'published-current'), { node: values.node }) : '/api2/json/version')
   if (!/^(8|9)\./.test(version.version!)) throw new Failure('CAPABILITY_UNSUPPORTED', 'Writes are disabled on an unknown major.', 'Review the target catalogue before enabling writes.')
   const release = version.version!.startsWith('8.') ? 'legacy-8.2.7' : 'published-current'
+  if (!findContract(initial.method, initial.path, release)) throw new Failure('CAPABILITY_UNSUPPORTED', 'Operation is absent from the detected target release.', `Inspect proxmox-axi schema ${initial.method.toLowerCase()} ${initial.path}`)
   if (release !== initial.release) call = await invocation(credentials, selectContract(initial.method, initial.path, release), values)
   checkPaths(call, credentials.results)
   const rules = await prepareRules(credentials, call.contract, call.values)
@@ -146,13 +148,15 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     call.wire = buildPath(call.contract, call.values)
     call.revisions.push({ orderedRules: rules.before, ...(rules.referencedGroup ? { referencedGroup: rules.referencedGroup } : {}) })
   }
+  const sdn = await prepareSdn(credentials, call.contract, call.values, journal)
+  if (sdn) call.revisions.push(sdn.binding)
   const fingerprint = binding()
   if (options.preview) {
     if (options.confirmation) throw new Failure('INVALID_INPUT', 'Preview cannot consume confirmation.', 'Choose preview or execution.', 2)
     const id = journal.newId()
     const record: JournalRecord = { version: 1, id, fingerprint, owner: journalOwner(journal, credentials), origin: credentials.origin, identity: credentials.tokenId,
       operation: call.contract.id, path: call.contract.path, target: call.wire.split('?')[0]!, ...(typeof values.node === 'string' ? { node: values.node } : {}),
-      status: 'preview', created: Date.now(), updated: Date.now(), reconciliation: call.contract.policy.reconciliation!,
+      status: 'preview', ...(sdn?.session ? { session: sdn.session } : {}), created: Date.now(), updated: Date.now(), reconciliation: call.contract.policy.reconciliation!,
       children: childRecords(call, journal) }
     const check = reconciliationCheck(call, journal)
     if (check) record.check = check
@@ -163,9 +167,10 @@ export async function writeOperation(credentials: Credentials, initial: Contract
         { before: rules.before, after: rules.after, nonAtomicCreate: call.contract.method === 'POST', ...(rules.referencedGroup ? { referencedGroup: rules.referencedGroup } : {}) })
       if (rules.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: rules.warnings })
     }
+    if (sdn?.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: sdn.warnings })
     return { status: 'preview', id, operation: record.operation, confirmation: `${id}.${fingerprint}`,
       expiresInSeconds: 300, reconciliation: record.reconciliation, children: publicChildren(record.children),
-      ...(rules ? { privatePlan: true } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
+      ...(rules ? { privatePlan: true } : {}), ...(sdn?.records ? { session: sdn.records } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
   }
   const [id, approval, extra] = (options.confirmation ?? '').split('.')
   if (!id || !approval || extra) throw new Failure('CONFIRMATION_REQUIRED', 'Execution requires an exact preview confirmation.', 'Run the same command with --preview first.')
@@ -180,6 +185,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
       return await journal.update(id, current => {
         current.status = outcome.status
         if (outcome.upid) current.upid = outcome.upid
+        if (outcome.session) current.session = outcome.session
         mergeOutcomes(current.children, outcome.children)
       })
     }
@@ -200,23 +206,31 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     if (!options.transport || data !== null) validateOperationResponse(data, call.contract)
     if (rules) await verifyRules(credentials, call.contract, call.values, rules)
     outcome = resultStatus(call, data, credentials.results)
+    if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, data as string)
     if (privateResult(call) && !options.transport) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), data)
   } catch (error) {
-    // Authentication, permission and validation refusals prove this request was not applied.
+    // Authentication, permission, validation and exact SDN lock refusals prove this request was not applied.
+    const refusal = sdnRefusal(call.contract, error)
+    if (refusal) {
+      await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
+      throw refusal
+    }
     if (error instanceof Failure && [400, 401, 403].includes(error.httpStatus ?? 0)) {
       await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
-      throw error
+      const privilege = error.httpStatus === 403 && call.contract.policy.stateBinding?.kind === 'sdn' ? documentedPrivilege(call.contract) : undefined
+      throw privilege ? new Failure(error.code, `${error.message} The vendored contract documents ${privilege}.`, error.next, error.exitCode, error.httpStatus) : error
     }
     await saveOutcome({ status: 'uncertain' })
     throw new Failure(error instanceof Failure && error.code === 'DELIVERY_UNCERTAIN' ? 'DELIVERY_UNCERTAIN' : 'WRITE_UNCERTAIN',
       `Write or private delivery outcome is uncertain; journal ${id}.${error instanceof Failure ? ` ${error.code}: ${credentials.results.redact(error.message)}` : ''}`,
-      `Run proxmox-axi journal reconcile ${id}; do not repeat the mutation.${error instanceof Failure ? ` ${credentials.results.redact(error.next)}` : ''}`)
+      `Run proxmox-axi journal reconcile ${id}; do not repeat the mutation.${!(error instanceof Failure) ? '' : error.code === 'OUTPUT_LIMIT' ?
+        ' The request was sent but its private result was discarded. Inspect the target privately instead of repeating the write.' : ` ${credentials.results.redact(error.next)}`}`)
   }
   const saved = await saveOutcome(outcome)
   if (saved.status === 'failed' || saved.status === 'uncertain') process.exitCode = 1
   return { id, status: saved.status, ...(transfer ? { transfer } : {}), ...(saved.upid ? { node: saved.node, upid: saved.upid } : {}), children: publicChildren(saved.children),
     ...(call.contract.method === 'GET' && !privateResult(call) ? { data: credentials.results.sanitize(data) } : {}),
-    reconciliation: saved.reconciliation, help: saved.upid ? [taskCommand('status'), taskCommand('wait')] : [] }
+    ...(sdn?.note ? { note: sdn.note } : {}), reconciliation: saved.reconciliation, help: saved.upid ? [taskCommand('status'), taskCommand('wait')] : [] }
 }
 
 function checkPaths(call: Invocation, results: Credentials['results']): void {
@@ -231,7 +245,12 @@ function checkPaths(call: Invocation, results: Credentials['results']): void {
 function registerResults(call: Invocation, data: unknown, results: Credentials['results']): void {
   if (call.contract.policy.effect === 'batch' && Array.isArray(data)) {
     for (const [index, child] of call.children.entries()) registerResults(child, data[index]?.data, results)
-  } else if (call.contract.policy.secrets === 'private-result') results.registerMinted(data)
+  } else if (mintsLockToken(call.contract)) results.register(data)
+  else if (call.contract.policy.secrets === 'private-result') results.registerMinted(data)
+}
+
+function mintsLockToken(contract: Contract): boolean {
+  return contract.policy.stateBinding?.kind === 'sdn' && contract.policy.stateBinding.lockToken === 'mint'
 }
 
 function reconciliationCheck(call: Invocation, journal: Journal): JournalRecord['check'] {
@@ -255,7 +274,7 @@ function childRecords(call: Invocation, journal: Journal): NonNullable<JournalRe
   })
 }
 
-interface Outcome { status: JournalRecord['status'], upid?: string, children?: ChildOutcome[] }
+interface Outcome { status: JournalRecord['status'], upid?: string, session?: string, children?: ChildOutcome[] }
 type ChildOutcome = Omit<Outcome, 'status'> & { status: Outcome['status'] | 'not-sent' }
 
 function notSent(call: Invocation): ChildOutcome {
@@ -274,6 +293,10 @@ function mergeOutcomes(records: JournalRecord['children'], outcomes: ChildOutcom
 function resultStatus(call: Invocation, data: unknown, results: Credentials['results']): Outcome {
   if (call.contract.policy.effect === 'read') return { status: 'success', children: [] }
   if (call.contract.policy.effect !== 'batch') {
+    if (mintsLockToken(call.contract)) {
+      if (typeof data !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(data)) throw new Failure('INVALID_RESPONSE', 'The SDN lock returned no valid lock token.', 'Treat the lock as uncertain and do not repeat it.')
+      return { status: 'success', children: [] }
+    }
     if (typeof data === 'string') {
       if (!/^UPID:[A-Za-z0-9.-]+:[a-fA-F0-9]+:[a-fA-F0-9]+:[a-fA-F0-9]+:[^:\s]+:[^:\s]*:[^:\s]+:$/.test(data) || results.redact(data) !== data) throw new Failure('INVALID_RESPONSE', 'Mutation returned an unsafe task identifier.', 'Inspect the uncertain journal.')
       return { status: 'accepted', upid: data, children: [] }

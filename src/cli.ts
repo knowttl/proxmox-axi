@@ -215,10 +215,10 @@ export async function main(args: string[]): Promise<void> {
     }
     if (positional[0] === 'schema' && positional.length === 3) {
       if (Object.keys(options).some(key => !['--format', '--catalogue', '--config', '--view', '--offset'].includes(key))) throw usage('Invalid schema option.')
-      const contract = selectContract(positional[1]!, positional[2]!, release)
+      const contract = routeContract(positional[1]!, positional[2]!, release, !!options['--catalogue'])
       const view = options['--view'] ?? 'invocation'
       if (!['invocation', 'vendor'].includes(view) || (options['--offset'] !== undefined && view !== 'vendor')) throw usage('Use --view invocation or vendor; --offset selects a vendor page only.')
-      const identity = { id: contract.id, release, method: contract.method, path: contract.path, callable: contract.callable }
+      const identity = { id: contract.id, release: contract.release, method: contract.method, path: contract.path, callable: contract.callable }
       if (view === 'invocation') output({ ...identity, view, policy: contract.policy, invocation: contract.invocation, returns: contract.returns })
       else {
         const { properties, ...metadata } = contract.parameters
@@ -236,9 +236,9 @@ export async function main(args: string[]): Promise<void> {
     }
     if (options.help) {
       if (positional.length === 2 && !['auth status'].includes(command)) {
-        const contract = selectContract(positional[0]!, positional[1]!, release)
+        const contract = routeContract(positional[0]!, positional[1]!, release, !!options['--catalogue'])
         output({ purpose: contract.path === '/version' ? help.purpose : contract.description,
-          usage: contract.path === '/version' ? help.usage : `proxmox-axi ${command} [--api-<parameter> <value>] [--catalogue ${release}]`,
+          usage: contract.path === '/version' ? help.usage : `proxmox-axi ${command} [--api-<parameter> <value>] [--catalogue ${contract.release}]`,
           parameters: contract.parameters, policy: contract.policy,
           flags: [...help.flags.filter(flag => contract.policy.effect === 'read' || !/^--(?:limit|fields|full)\b/.test(flag)),
             ...(contract.policy.effect === 'read' ? [] : ['--preview (no mutation)', '--confirm <exact preview confirmation>'])], examples: help.examples })
@@ -374,7 +374,7 @@ export async function main(args: string[]): Promise<void> {
   }
 }
 
-// Without --catalogue, a route admitted only in published-current is selected there; target detection still refuses legacy nodes.
+// Without --catalogue, a route admitted only in published-current is selected there for calls, schema and help; target detection still refuses legacy nodes.
 function routeContract(method: string, path: string, release: string, explicit: boolean): Contract {
   const selected = findContract(method, path, release)
   if (explicit || selected?.callable) return selectContract(method, path, release)

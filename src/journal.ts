@@ -21,6 +21,8 @@ export interface JournalRecord {
   target: string
   node?: string
   status: 'preview' | 'intent' | 'accepted' | 'running' | 'success' | 'failed' | 'uncertain'
+  // Keyed fingerprint of the SDN lock token; the token itself is never journaled.
+  session?: string
   created: number
   updated: number
   upid?: string
@@ -194,6 +196,17 @@ export class Journal {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     }
     return record
+  }
+
+  async session(session: string): Promise<JournalRecord[]> {
+    const records: JournalRecord[] = []
+    for (const name of await readdir(this.directory)) {
+      const id = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.json$/.exec(name)?.[1]
+      if (!id) continue
+      const record = await this.read(id)
+      if (record.session === session) records.push(record)
+    }
+    return records.sort((a, b) => a.created - b.created)
   }
 
   async claim(id: string): Promise<void> {

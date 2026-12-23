@@ -30,7 +30,6 @@ const views: Record<string, unknown> = {
 const dryRun = '/cluster/sdn/dry-run'
 const diffs = { 'interfaces-diff': `--- /etc/network/interfaces.d/sdn\n+auto ${vnet}\n+# ${canary}\n` }
 const mutations: [string, string, Row][] = [
-  ['create', '/cluster/sdn/lock', {}], ['delete', '/cluster/sdn/lock', { 'lock-token': { env: 'SDN_LOCK' } }],
   ['create', '/cluster/sdn/rollback', { 'lock-token': { env: 'SDN_LOCK' } }], ['set', '/cluster/sdn', { 'lock-token': { env: 'SDN_LOCK' } }],
   ['create', '/cluster/sdn/zones', { zone: 'zone-b', type: 'simple' }], ['set', '/cluster/sdn/zones/{zone}', { zone: 'zone-a', mtu: 1400 }],
   ['delete', '/cluster/sdn/zones/{zone}', { zone: 'zone-a' }], ['create', '/cluster/sdn/vnets', { vnet: 'vnetb', zone: 'zone-a' }],
@@ -179,7 +178,7 @@ test('private SDN pending views and per-node dry-run reads', async t => {
     version = '9.2.1'
   })
 
-  await t.test('SDN lock, release, rollback, apply and edits stay refused with grants', async () => {
+  await t.test('SDN rollback, apply and edits stay refused with grants', async () => {
     const from = requests.length
     for (const [verb, route, api] of mutations) for (const flags of [['--preview'], ['--confirm', 'synthetic.confirmation']]) {
       const refused = await command(verb, route, api, ['--catalogue', 'published-current', ...flags])
@@ -193,18 +192,19 @@ test('private SDN pending views and per-node dry-run reads', async t => {
   assert.equal((await readdir(scratch)).includes('journal.d'), false)
 })
 
-test('SDN discovery exposes only private reads of the admitted views', async () => {
+test('SDN discovery exposes only private reads of the admitted views and the lock', async () => {
   const { commands } = JSON.parse(await readFile(new URL('../../artium-invocations.json', import.meta.url), 'utf8')) as {
     commands: { command: string, flags: Record<string, string>, privateResult?: boolean, catalogues?: string[] }[]
   }
   const sdn = commands.filter(entry => /^(get|ls|create|set|delete) \/cluster\/sdn(?:\/|$)/.test(entry.command) && !entry.command.includes('/firewall'))
   const arrays = Object.entries(views).filter(([, value]) => Array.isArray(value)).map(([route]) => `ls ${route}`)
-  assert.deepEqual(sdn.map(entry => entry.command).sort(), [...Object.keys(views).map(route => `get ${route}`), `get ${dryRun}`, ...arrays].sort())
+  assert.deepEqual(sdn.map(entry => entry.command).sort(), [...Object.keys(views).map(route => `get ${route}`), `get ${dryRun}`, ...arrays,
+    'create /cluster/sdn/lock', 'delete /cluster/sdn/lock'].sort())
   for (const entry of sdn) {
     assert.equal(entry.privateResult, true)
     const route = entry.command.split(' ')[1]!
-    assert.deepEqual(Object.keys(entry.flags).filter(name => name.startsWith('api-')).sort(),
-      route === dryRun ? ['api-node'] : route.includes('{vnet}') ? ['api-pending', 'api-vnet'] : ['api-pending'])
+    assert.deepEqual(Object.keys(entry.flags).filter(name => name.startsWith('api-')).sort(), entry.command === 'create /cluster/sdn/lock' ? ['api-allow-pending'] :
+      entry.command === 'delete /cluster/sdn/lock' ? [] : route === dryRun ? ['api-node'] : route.includes('{vnet}') ? ['api-pending', 'api-vnet'] : ['api-pending'])
     if (entry.catalogues) assert.deepEqual(entry.catalogues, ['published-current'])
   }
 })
