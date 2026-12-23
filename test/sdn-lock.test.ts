@@ -26,9 +26,9 @@ const providerText = ['invalid lock token', 'pending changes at', 'perl5', 'line
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 // Shapes follow pve-network pending_config: unchanged entries carry no state, pending ones carry state and pending values.
-function views(pending: boolean, digest: string): Record<string, unknown> {
+function views(pending: boolean | 'values-only', digest: string): Record<string, unknown> {
   return {
-    '/cluster/sdn/zones': [{ zone: 'zone-a', type: 'simple', digest, ...(pending ? { state: 'changed', pending: { mtu: 1400 } } : {}) }],
+    '/cluster/sdn/zones': [{ zone: 'zone-a', type: 'simple', digest, ...(pending ? { ...(pending === 'values-only' ? {} : { state: 'changed' }), pending: { mtu: 1400 } } : {}) }],
     '/cluster/sdn/vnets': [{ vnet, zone: 'zone-a', type: 'vnet', digest: 'b'.repeat(40) }],
     [`/cluster/sdn/vnets/${vnet}/subnets`]: [],
     '/cluster/sdn/controllers': [], '/cluster/sdn/fabrics/all': { fabrics: [], nodes: [] }, '/cluster/sdn/fabrics/fabric': [],
@@ -41,7 +41,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
   t.after(() => rm(scratch, { recursive: true, force: true }))
   const caFile = join(scratch, 'server.crt'), config = join(scratch, 'config.json'), journal = join(scratch, 'journal')
   await writeFile(caFile, await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url)), { mode: 0o600 })
-  const fake = { version: '9.2.1', held: undefined as string | undefined, visiblePending: false, hiddenPending: false, digest: 'a'.repeat(40),
+  const fake = { version: '9.2.1', held: undefined as string | undefined, visiblePending: false as boolean | 'values-only', hiddenPending: false, digest: 'a'.repeat(40),
     mode: 'normal' as 'normal' | 'lost' | 'forbidden' | 'forbidden-read', oversized: false,
     reply: undefined as { message: string, json: boolean } | undefined }
   const minted: string[] = []
@@ -172,6 +172,8 @@ test('SDN lock and token release through the packaged CLI', async t => {
     const from = requests.length
     const refused = await command('create', lock, {}, ['--preview'])
     assert.equal(refused.value.error.code, 'SDN_PENDING')
+    fake.visiblePending = 'values-only'
+    assert.equal((await command('create', lock, {}, ['--preview'])).value.error.code, 'SDN_PENDING')
     fake.visiblePending = false
     const preview = await command('create', lock, {}, ['--preview'])
     fake.visiblePending = true
@@ -235,7 +237,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
     assert.equal(requests.length, from)
 
     const wrong = await confirmed('delete', lock, await tokenRef(randomUUID()))
-    assert.match(wrong.preview.value.warnings.at(-1).messages[0], /^NO RECORDED LOCK/)
+    assert.match(wrong.preview.value.warnings.at(-1).messages[0], /^NO RECORDED LOCK.*a token it rejects fails with nothing changed\.$/)
     assert.deepEqual(wrong.preview.value.session, [])
     assert.equal(wrong.result.value.error.code, 'SDN_LOCK_TOKEN_REJECTED')
     assert.equal(wrong.result.value.error.message, 'This token does not hold the SDN lock. Nothing was changed or released.')

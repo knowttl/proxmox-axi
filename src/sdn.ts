@@ -62,7 +62,7 @@ export async function prepareSdn(credentials: Credentials, contract: Contract, v
   return { binding: { sdnSession: records }, session, records,
     ...(contract.method === 'DELETE' && contract.path === lockPath ? { note: 'Released, or no lock was held. Proxmox accepts any token when no lock exists, so success does not prove that this token held the lock.' } : {}),
     warnings: records.some(record => record.operation === lock && record.status === 'success') ? [] :
-      ['NO RECORDED LOCK: no successful lock in this journal returned this token. Proxmox decides whether it is valid, and a refused token leaves the outcome uncertain.'] }
+      ['NO RECORDED LOCK: no successful lock in this journal returned this token. Proxmox decides whether it is valid, and a token it rejects fails with nothing changed.'] }
 }
 
 // Each refusal comes from a check that runs before the provider changes anything, so the request is known not to be applied.
