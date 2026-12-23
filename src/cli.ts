@@ -147,7 +147,7 @@ export async function main(args: string[]): Promise<void> {
     if (positional[0] === 'network' && positional[1] === 'observe') {
       const observeFlags = ['--config', '--profile', '--format', '--session', '--api-node', '--api-bridge']
       if (options.help) {
-        output({ purpose: 'Read only. Report whether a node has a staged network change, which bridges it shows, and whether a bridge exists, is VLAN aware and carries the node management address.',
+        output({ purpose: 'Read only. Report whether a node has a staged network change, which bridges it shows, and whether a bridge exists, is VLAN aware and statically carries the node address from the cluster status.',
           usage: 'proxmox-axi network observe --api-node <node> [--api-bridge <bridge>]',
           flags: ['--config <path>', '--profile <name>', '--session <id>', '--format toon|json', '--api-node <node>', '--api-bridge <bridge> (one bridge to check)'],
           examples: ['proxmox-axi network observe --api-node pve', 'proxmox-axi network observe --api-node pve --api-bridge vmbr0'],

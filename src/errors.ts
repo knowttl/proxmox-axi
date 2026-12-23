@@ -37,7 +37,7 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     if (errors && typeof errors === 'object' && !Array.isArray(errors)) {
       for (const [field, detail] of Object.entries(errors).slice(0, 8)) {
         if (/^[a-z][a-z0-9_-]{0,63}$/i.test(field) && typeof detail === 'string') {
-          const reason = /^(invalid format|value does not match the regex pattern|property is not defined in schema|parameter is required|missing required parameter|type check \([a-z]+\) failed)(?:\s*[-:.].*)?$/i.exec(detail)
+          const reason = /^(interface does not exist|invalid format|value does not match the regex pattern|property is not defined in schema|parameter is required|missing required parameter|type check \([a-z]+\) failed)(?:\s*[-:.].*)?$/i.exec(detail)
           if (reason) hints.push(`${field}: ${reason[1]}`)
         }
       }

@@ -19,7 +19,7 @@ Native numeric and bridge-port flag representations are narrowly normalized befo
 ## Network observation for one node
 
 `network observe` is a read.
-It answers four questions through the private result pipe: whether a network change is staged, which bridges the collection shows, and for one named bridge whether it exists, is VLAN aware and carries the node's management address.
+It answers four questions through the private result pipe: whether a network change is staged, which bridges the collection shows, and for one named bridge whether it exists, is VLAN aware and statically carries the node address.
 
 ```sh
 proxmox-axi network observe --api-node '<node>' --api-bridge '<bridge>' --profile '<profile>'
@@ -27,9 +27,17 @@ proxmox-axi network observe --api-node '<node>' --api-bridge '<bridge>' --profil
 
 Each answer is `known` with a `value`, or `unknown` with a `reason`.
 Treat `unknown` as a refusal to rely on the answer, never as absent or false.
-A bridge hidden from this account is `unknown` unless the per-interface read shows it, or the account holds `SDN.Audit` or `SDN.Use` on `/sdn/zones/localnetwork/<bridge>` and the collection does not list it.
+A bridge hidden from this account is `unknown` unless the per-interface read shows it.
+A named bridge is absent only when the per-interface read answers HTTP 400 with `interface does not exist`.
+A named interface that is not a bridge reports `exists: false` with its `interfaceType`.
 The list of visible bridges is never proven complete.
-The management address is the node address recorded in the cluster status, which needs `Sys.Audit` on `/`.
+The node address is the IP that the cluster status gives for the resolved node name, which needs `Sys.Audit` on `/`.
+With a separate cluster network it is not the SSH, API or web address.
+`carriesNodeAddress: false` means only that the bridge does not statically carry that IP.
+It does not prove that the bridge is safe to change.
+`staged: false` also covers a staged file that differs only in white space, because Proxmox compares the files with `diff -b`, and a reload still activates that file.
+Proxmox parses a `bridge-vlan-aware` line with any value, including `no`, as VLAN aware.
+Addresses set by `up` or `post-up` commands, DHCP leases and sourced files are never read.
 Per-interface reads need `Sys.Audit` on `/nodes/{node}`.
 The pending diff, comments and custom options are not part of this result.
 Read the collection for them.

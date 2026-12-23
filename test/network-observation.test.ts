@@ -20,7 +20,7 @@ const eno = (iface: string): Row => ({ iface, type: 'eth', method: 'manual', act
 const plain: Row = { iface: 'vmbr0', type: 'bridge', bridge_ports: 'eno1', method: 'static', cidr: `${address}/24`, comments: canary }
 const aware: Row = { iface: 'vmbr1', type: 'bridge', bridge_ports: 'eno2', bridge_vlan_aware: 1, method: 'manual' }
 
-interface Scenario { version?: string, collection?: Reply, items?: Record<string, Reply>, status?: Reply, permissions?: Record<string, Reply> }
+interface Scenario { version?: string, collection?: Reply, items?: Record<string, Reply | 'hang'>, status?: Reply }
 
 test('node network observation answers each question or says why it cannot', async t => {
   const scratch = await mkdtemp(join(tmpdir(), 'proxmox-network-observation-'))
@@ -37,12 +37,13 @@ test('node network observation answers each question or says why it cannot', asy
     if (request.method !== 'GET') return send({ status: 500, body: { message: canary } })
     if (route === `/nodes/${node}/version`) return send(ok({ version: scenario.version ?? '9.2.1', release: 'synthetic', repoid: 'synthetic' }))
     if (route === `/nodes/${node}/network`) return send(scenario.collection ?? ok([eno('eno1'), plain]))
-    if (route.startsWith(`/nodes/${node}/network/`)) return send(scenario.items?.[route.split('/')[4]!] ?? { status: 400, body: { errors: { iface: 'interface does not exist' } } })
-    if (route === '/cluster/status') return send(scenario.status ?? ok([{ id: 'node/node-a', name: node, type: 'node', ip: address, local: 1, online: 1 }]))
-    if (route === '/access/permissions') {
-      const path = url.searchParams.get('path')!
-      return send(scenario.permissions?.[path] ?? ok({ [path]: {} }))
+    if (route.startsWith(`/nodes/${node}/network/`)) {
+      const reply = scenario.items?.[decodeURIComponent(route.split('/')[4]!)] ?? { status: 400, body: { errors: { iface: 'interface does not exist' } } }
+      return reply === 'hang' ? undefined : send(reply)
     }
+    if (route === '/cluster/status') return send(scenario.status ?? ok([{ id: 'node/node-a', name: node, type: 'node', ip: address, local: 1, online: 1 }]))
+    // Grants every SDN privilege, so no answer may rest on the permission read.
+    if (route === '/access/permissions') return send(ok({ [url.searchParams.get('path')!]: { 'SDN.Audit': 1, 'SDN.Use': 1 } }))
     send({ status: 404, body: { message: 'unknown route' } })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -79,52 +80,52 @@ test('node network observation answers each question or says why it cannot', asy
   }
   const unknownWith = (answer: { status: string, reason?: string }, pattern: RegExp) => {
     assert.equal(answer.status, 'unknown')
-    assert.match(answer.reason!, pattern)
+    assert.match(answer.reason!, pattern, answer.reason)
   }
 
-  await t.test('plain bridge carrying the management address', async () => {
+  await t.test('plain bridge carrying the node address', async () => {
     const answers = await run({}, ['--api-bridge', 'vmbr0'])
     assert.deepEqual(answers.staged, known(false))
     assert.deepEqual(answers.bridges.visible, known(['vmbr0']))
     unknownWith(answers.bridges.complete, /SDN\.Audit or SDN\.Use/)
-    assert.deepEqual(answers.named.vmbr0, { exists: known(true), vlanAware: known(false), carriesManagement: known(true) })
-    assert.deepEqual(answers.management, { address: known(address), interface: known('vmbr0'), bridge: known('vmbr0') })
+    assert.deepEqual(answers.named.vmbr0, { exists: known(true), vlanAware: known(false), carriesNodeAddress: known(true) })
+    assert.deepEqual(answers.nodeAddress, { address: known(address), interface: known('vmbr0'), bridge: known('vmbr0') })
     assert.ok(answers.limits.length > 0)
   })
 
-  await t.test('VLAN-aware bridge that does not carry the management address', async () => {
+  await t.test('VLAN-aware bridge that does not carry the node address', async () => {
     const answers = await run({ collection: ok([eno('eno1'), eno('eno2'), plain, aware]) }, ['--api-bridge', 'vmbr1'])
-    assert.deepEqual(answers.named.vmbr1, { exists: known(true), vlanAware: known(true), carriesManagement: known(false) })
+    assert.deepEqual(answers.named.vmbr1, { exists: known(true), vlanAware: known(true), carriesNodeAddress: known(false) })
     assert.deepEqual(answers.bridges.visible, known(['vmbr0', 'vmbr1']))
   })
 
-  await t.test('management address on a bond', async () => {
+  await t.test('node address on a bond', async () => {
     const bond = { iface: 'bond0', type: 'bond', slaves: 'eno1 eno2', method: 'static', cidr: `${address}/24` }
     const answers = await run({ collection: ok([eno('eno1'), eno('eno2'), eno('eno3'), bond, { ...aware, bridge_ports: 'eno3' }]) }, ['--api-bridge', 'vmbr1'])
-    assert.deepEqual(answers.management.interface, known('bond0'))
-    unknownWith(answers.management.bridge, /No visible bridge lists the management interface/)
-    assert.deepEqual(answers.named.vmbr1.carriesManagement, known(false))
+    assert.deepEqual(answers.nodeAddress.interface, known('bond0'))
+    unknownWith(answers.nodeAddress.bridge, /No visible bridge lists the interface with the node address/)
+    assert.deepEqual(answers.named.vmbr1.carriesNodeAddress, known(false))
   })
 
-  await t.test('management address on a VLAN interface of a bridge', async () => {
+  await t.test('node address on a VLAN interface of a bridge', async () => {
     const vlan = { iface: 'vmbr1.20', type: 'vlan', 'vlan-id': '20', method: 'static', cidr: `${address}/24` }
     const answers = await run({ collection: ok([eno('eno2'), aware, vlan]) }, ['--api-bridge', 'vmbr1'])
-    assert.deepEqual(answers.management, { address: known(address), interface: known('vmbr1.20'), bridge: known('vmbr1') })
-    assert.deepEqual(answers.named.vmbr1, { exists: known(true), vlanAware: known(true), carriesManagement: known(true) })
+    assert.deepEqual(answers.nodeAddress, { address: known(address), interface: known('vmbr1.20'), bridge: known('vmbr1') })
+    assert.deepEqual(answers.named.vmbr1, { exists: known(true), vlanAware: known(true), carriesNodeAddress: known(true) })
   })
 
-  await t.test('management address on a VLAN of a bond that is a bridge port', async () => {
+  await t.test('node address on a VLAN of a bond that is a bridge port', async () => {
     const bond = { iface: 'bond0', type: 'bond', slaves: 'eno1 eno2', method: 'manual' }
     const vlan = { iface: 'vlan50', type: 'vlan', 'vlan-raw-device': 'bond0', 'vlan-id': '50', method: 'static', cidr: `${address}/24` }
     const answers = await run({ collection: ok([eno('eno1'), eno('eno2'), bond, vlan, { ...aware, bridge_ports: 'bond0' }]) }, ['--api-bridge', 'vmbr1'])
-    assert.deepEqual(answers.management, { address: known(address), interface: known('vlan50'), bridge: known('vmbr1') })
-    assert.deepEqual(answers.named.vmbr1.carriesManagement, known(true))
+    assert.deepEqual(answers.nodeAddress, { address: known(address), interface: known('vlan50'), bridge: known('vmbr1') })
+    assert.deepEqual(answers.named.vmbr1.carriesNodeAddress, known(true))
   })
 
-  await t.test('IPv6 management address matches its configured form', async () => {
+  await t.test('IPv6 node address matches its configured form', async () => {
     const answers = await run({ collection: ok([eno('eno1'), { ...plain, cidr: undefined, cidr6: '2001:db8:0::10/64' }]),
       status: ok([{ id: 'node/node-a', name: node, type: 'node', ip: '2001:db8::10' }]) }, ['--api-bridge', 'vmbr0'])
-    assert.deepEqual(answers.management.bridge, known('vmbr0'))
+    assert.deepEqual(answers.nodeAddress.bridge, known('vmbr0'))
   })
 
   await t.test('staged change', async () => {
@@ -137,38 +138,114 @@ test('node network observation answers each question or says why it cannot', asy
     const vlan = { iface: 'vmbr9.30', type: 'vlan', method: 'static', cidr: `${address}/24` }
     const answers = await run({ collection: ok([eno('eno1'), vlan]), items: { vmbr9: denied } }, ['--api-bridge', 'vmbr9'])
     for (const answer of Object.values(answers.named.vmbr9) as { status: string, reason?: string }[]) unknownWith(answer, /PERMISSION_DENIED.*Sys\.Audit.*SDN\.Audit or SDN\.Use/)
-    assert.deepEqual(answers.management.interface, known('vmbr9.30'))
-    unknownWith(answers.management.bridge, /VLAN parent.*PERMISSION_DENIED/)
-    assert.ok(requests.includes(`GET /access/permissions?path=${encodeURIComponent('/sdn/zones/localnetwork/vmbr9')}`))
+    assert.deepEqual(answers.nodeAddress.interface, known('vmbr9.30'))
+    unknownWith(answers.nodeAddress.bridge, /parent of the interface with the node address.*PERMISSION_DENIED \(HTTP 403\)/)
+    assert.equal(requests.some(request => request.includes('/access/')), false)
   })
 
   await t.test('hidden bridge is read through the per-interface route', async () => {
     const answers = await run({ collection: ok([eno('eno1')]), items: { vmbr9: ok({ type: 'bridge', method: 'static', bridge_vlan_aware: 1, bridge_ports: 'eno1', cidr: `${address}/24` }) } },
       ['--api-bridge', 'vmbr9'])
-    assert.deepEqual(answers.named.vmbr9, { exists: known(true), vlanAware: known(true), carriesManagement: known(true) })
-    assert.deepEqual(answers.management.bridge, known('vmbr9'))
+    assert.deepEqual(answers.named.vmbr9, { exists: known(true), vlanAware: known(true), carriesNodeAddress: known(true) })
+    assert.deepEqual(answers.nodeAddress.bridge, known('vmbr9'))
     assert.deepEqual(answers.bridges.visible, known([]))
   })
 
-  await t.test('missing bridge is absent only when this account would see it', async () => {
-    const path = '/sdn/zones/localnetwork/vmbr9'
-    const answers = await run({ permissions: { [path]: ok({ [path]: { 'SDN.Audit': 0 } }) } }, ['--api-bridge', 'vmbr9'])
-    assert.deepEqual(answers.named.vmbr9, { exists: known(false), vlanAware: known(false), carriesManagement: known(false) })
-    const other = await run({ permissions: { [path]: ok({ [path]: { 'Sys.Audit': 1 } }) } }, ['--api-bridge', 'vmbr9'])
-    unknownWith(other.named.vmbr9.exists, /HTTP_ERROR.*SDN\.Audit or SDN\.Use/)
+  await t.test('missing bridge is absent only on the provider answer that it does not exist', async () => {
+    const answers = await run({}, ['--api-bridge', 'vmbr9'])
+    assert.deepEqual(answers.named.vmbr9, { exists: known(false), vlanAware: known(false), carriesNodeAddress: known(false) })
+  })
+
+  for (const [name, reply, pattern] of [
+    ['HTTP 500', { status: 500, body: { message: canary } }, /HTTP_ERROR \(HTTP 500\)/],
+    ['HTTP 403', denied, /PERMISSION_DENIED \(HTTP 403\)/],
+    ['another HTTP 400', { status: 400, body: { errors: { iface: 'invalid format - bad name' } } }, /HTTP_ERROR \(HTTP 400\)/],
+    ['an HTTP 400 about another field', { status: 400, body: { errors: { node: 'interface does not exist' } } }, /HTTP_ERROR \(HTTP 400\)/],
+    ['a malformed answer', { status: 200, body: '<html>' }, /INVALID_RESPONSE/],
+    ['an oversized answer', ok({ type: 'bridge', comments: 'x'.repeat(70_000) }), /OUTPUT_LIMIT/],
+    ['a timeout', 'hang', /TIMEOUT/],
+  ] as const) await t.test(`missing bridge stays unknown after ${name} from the per-interface read`, async () => {
+    const answers = await run({ items: { vmbr9: reply } }, ['--api-bridge', 'vmbr9'])
+    for (const answer of Object.values(answers.named.vmbr9) as { status: string, reason?: string }[]) unknownWith(answer, pattern)
+  })
+
+  await t.test('a VLAN-aware value Proxmox does not produce is unknown', async () => {
+    for (const value of ['yes', 'no', 0, 2]) {
+      const answers = await run({ collection: ok([eno('eno1')]), items: { vmbr9: ok({ type: 'bridge', method: 'manual', bridge_vlan_aware: value }) } }, ['--api-bridge', 'vmbr9'])
+      unknownWith(answers.named.vmbr9.vlanAware, /value Proxmox does not produce/)
+    }
+    const answers = await run({ collection: ok([eno('eno1'), eno('eno2'), plain, { ...aware, bridge_vlan_aware: true }]) }, ['--api-bridge', 'vmbr1'])
+    assert.deepEqual(answers.named.vmbr1.vlanAware, known(true))
+  })
+
+  await t.test('OVS bridge over an OVS bond carries an address on a bond slave', async () => {
+    const ovs = { iface: 'vmbr2', type: 'OVSBridge', bridge_ports: '', ovs_ports: 'bond1', method: 'manual' }
+    const bond = { iface: 'bond1', type: 'OVSBond', ovs_bonds: 'eno5 eno6', ovs_bridge: 'vmbr2', method: 'manual' }
+    const vlan = { iface: 'eno5.10', type: 'vlan', method: 'static', cidr: `${address}/24` }
+    const answers = await run({ collection: ok([eno('eno5'), eno('eno6'), ovs, bond, vlan]) }, ['--api-bridge', 'vmbr2'])
+    assert.deepEqual(answers.named.vmbr2.carriesNodeAddress, known(true))
+    assert.deepEqual(answers.nodeAddress.bridge, known('vmbr2'))
+    unknownWith(answers.named.vmbr2.vlanAware, /OVS bridges has not been reviewed/)
+  })
+
+  await t.test('an alias with the node address belongs to its parent bridge', async () => {
+    const alias = { iface: 'vmbr0:0', type: 'alias', method: 'static', cidr: `${address}/24` }
+    const answers = await run({ collection: ok([eno('eno1'), { ...plain, cidr: '198.51.100.2/24' }, alias]) }, ['--api-bridge', 'vmbr0'])
+    assert.deepEqual(answers.nodeAddress, { address: known(address), interface: known('vmbr0:0'), bridge: known('vmbr0') })
+    assert.deepEqual(answers.named.vmbr0.carriesNodeAddress, known(true))
+  })
+
+  await t.test('an IPv6 zone is never compared', async () => {
+    const zoned = await run({ status: ok([{ id: 'node/node-a', name: node, type: 'node', ip: 'fe80::1%vmbr0' }]) }, ['--api-bridge', 'vmbr0'])
+    unknownWith(zoned.nodeAddress.address, /IPv6 zone/)
+    const configured = await run({ collection: ok([eno('eno1'), { ...plain, cidr: '198.51.100.2/24' }, { ...aware, cidr6: 'fe80::1%vmbr1/64' }]),
+      status: ok([{ id: 'node/node-a', name: node, type: 'node', ip: 'fe80::1' }]) }, ['--api-bridge', 'vmbr0'])
+    unknownWith(configured.named.vmbr0.carriesNodeAddress, /IPv6 zone/)
+    unknownWith(configured.nodeAddress.interface, /IPv6 zone/)
+  })
+
+  await t.test('duplicate node rows in the cluster status are unknown', async () => {
+    const row = { id: 'node/node-a', name: node, type: 'node', ip: address }
+    const answers = await run({ status: ok([row, { ...row, ip: '198.51.100.2' }]) }, ['--api-bridge', 'vmbr0'])
+    unknownWith(answers.nodeAddress.address, /more than once/)
+    unknownWith(answers.named.vmbr0.carriesNodeAddress, /more than once/)
+  })
+
+  await t.test('an address field that is not a string is unknown', async () => {
+    const answers = await run({ collection: ok([eno('eno1'), { ...plain, cidr: '198.51.100.2/24' }]),
+      items: { vmbr9: ok({ type: 'bridge', method: 'static', address6: 5 }) } }, ['--api-bridge', 'vmbr9'])
+    assert.deepEqual(answers.named.vmbr9.exists, known(true))
+    unknownWith(answers.named.vmbr9.carriesNodeAddress, /vmbr9 address6 is not a string/)
+    unknownWith(answers.nodeAddress.interface, /vmbr9 address6 is not a string/)
+    const listed = await run({ collection: ok([eno('eno1'), plain, { ...aware, address6: 5 }]) }, ['--api-bridge', 'vmbr0'])
+    unknownWith(listed.named.vmbr0.carriesNodeAddress, /INVALID_RESPONSE/)
+  })
+
+  await t.test('a named interface that is not a bridge says what it is', async () => {
+    const bond = { iface: 'bond0', type: 'bond', slaves: 'eno1', method: 'manual' }
+    const answers = await run({ collection: ok([eno('eno1'), plain, bond]) }, ['--api-bridge', 'bond0'])
+    assert.deepEqual(answers.named.bond0, { exists: known(false), interfaceType: 'bond', vlanAware: known(false), carriesNodeAddress: known(false) })
+    const odd = await run({ collection: ok([eno('eno1'), plain, { iface: 'odd0', type: 'unknown', method: 'manual' }]) }, ['--api-bridge', 'odd0'])
+    for (const answer of Object.values(odd.named.odd0) as { status: string, reason?: string }[]) unknownWith(answer, /type unknown/)
+  })
+
+  await t.test('the limits name what a false answer does not prove', async () => {
+    const { limits } = await run({})
+    for (const pattern of [/diff -b/, /bridge-vlan-aware/, /up or post-up/, /separate cluster network/, /not prove that the bridge is safe/, /separate requests/])
+      assert.ok(limits.some((limit: string) => pattern.test(limit)), String(pattern))
   })
 
   await t.test('a 403 on the collection leaves every network answer unknown', async () => {
     const answers = await run({ collection: denied }, ['--api-bridge', 'vmbr0'])
-    for (const answer of [answers.staged, answers.bridges.visible, answers.bridges.complete, answers.management.interface, answers.management.bridge,
+    for (const answer of [answers.staged, answers.bridges.visible, answers.bridges.complete, answers.nodeAddress.interface, answers.nodeAddress.bridge,
       ...Object.values(answers.named.vmbr0)]) unknownWith(answer as { status: string }, /^GET \/nodes\/\{node\}\/network failed with PERMISSION_DENIED/)
-    assert.deepEqual(answers.management.address, known(address))
+    assert.deepEqual(answers.nodeAddress.address, known(address))
   })
 
-  await t.test('a 403 on the cluster status leaves the management answers unknown', async () => {
+  await t.test('a 403 on the cluster status leaves the node address answers unknown', async () => {
     const answers = await run({ status: denied }, ['--api-bridge', 'vmbr0'])
-    unknownWith(answers.management.address, /cluster\/status failed with PERMISSION_DENIED\. It needs Sys\.Audit on \//)
-    unknownWith(answers.named.vmbr0.carriesManagement, /PERMISSION_DENIED/)
+    unknownWith(answers.nodeAddress.address, /cluster\/status failed with PERMISSION_DENIED \(HTTP 403\)\. It needs Sys\.Audit on \//)
+    unknownWith(answers.named.vmbr0.carriesNodeAddress, /PERMISSION_DENIED/)
     assert.deepEqual(answers.named.vmbr0.exists, known(true))
     assert.deepEqual(answers.staged, known(false))
   })
@@ -178,12 +255,6 @@ test('node network observation answers each question or says why it cannot', asy
     const answers = await run({ collection }, ['--api-bridge', 'vmbr0'])
     unknownWith(answers.staged, /INVALID_RESPONSE/)
     unknownWith(answers.named.vmbr0.exists, /INVALID_RESPONSE/)
-  })
-
-  await t.test('malformed permission answer leaves a missing bridge unknown', async () => {
-    const path = '/sdn/zones/localnetwork/vmbr9'
-    const answers = await run({ permissions: { [path]: ok({ [path]: { 'SDN.Audit': 'yes' } }) } }, ['--api-bridge', 'vmbr9'])
-    unknownWith(answers.named.vmbr9.exists, /access\/permissions failed with INVALID_RESPONSE/)
   })
 
   await t.test('oversized answer is refused, not truncated', async () => {
