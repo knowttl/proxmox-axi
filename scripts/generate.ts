@@ -206,6 +206,7 @@ const outputs = {
         sensitiveInputs: operation.policy.sensitiveInputs ?? [], privateResult: operation.policy.secrets === 'private-result',
         effect: 'write', flags: { help: 'boolean', format: 'value', preview: 'boolean', confirm: 'value', session: 'value', ...flags } }]
     }),
+    { command: 'network observe', effect: 'read', privateResult: true, flags: { help: 'boolean', format: 'value', session: 'value', 'api-node': 'value', 'api-bridge': 'value' } },
     ...['home', 'doctor', 'auth status'].map(command => ({ command, effect: 'read', flags: { help: 'boolean', format: 'value', session: 'value' } })),
     ...['profile list', 'config path', 'help'].map(command => ({ command, effect: 'read', flags: { help: 'boolean', format: 'value' } })),
     { command: 'ls', effect: 'read', flags: { help: 'boolean', format: 'value', session: 'value', limit: 'value', fields: 'value', full: 'boolean' } },

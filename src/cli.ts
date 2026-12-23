@@ -16,6 +16,7 @@ import { authOperation, useSession } from './auth.js'
 import { byteDescriptor, prepareTransfer } from './transfer.js'
 import { readVersion } from './transport.js'
 import { prepareDuplex } from './duplex.js'
+import { observeCommand } from './network-observation.js'
 
 const flags = ['--config', '--profile', '--format', '--catalogue', '--body-file', '--limit', '--fields', '--full', '--help', '--preview', '--confirm', '--wait-ms', '--journal', '--session', '--response-format', '--input-file', '--raw', '--expected-bytes', '--expected-sha256', '--view', '--offset']
 const help = {
@@ -141,6 +142,22 @@ export async function main(args: string[]): Promise<void> {
       credentials = await resolveCredentials({ ...(options['--config'] ? { config: options['--config'] } : {}), ...(options['--profile'] ? { profile: options['--profile'] } : {}) })
       if (options['--session']) credentials = useSession(credentials, options['--session'])
       output(await journalOperation(credentials, positional[1]!, positional[2]!))
+      return
+    }
+    if (positional[0] === 'network' && positional[1] === 'observe') {
+      const observeFlags = ['--config', '--profile', '--format', '--session', '--api-node', '--api-bridge']
+      if (options.help) {
+        output({ purpose: 'Read only. Report whether a node has a staged network change, which bridges it shows, and whether a bridge exists, is VLAN aware and carries the node management address.',
+          usage: 'proxmox-axi network observe --api-node <node> [--api-bridge <bridge>]',
+          flags: ['--config <path>', '--profile <name>', '--session <id>', '--format toon|json', '--api-node <node>', '--api-bridge <bridge> (one bridge to check)'],
+          examples: ['proxmox-axi network observe --api-node pve', 'proxmox-axi network observe --api-node pve --api-bridge vmbr0'],
+          privateResults: 'PROXMOX_AXI_RESULT_FD must name an inherited pipe. Each answer is known with a value or unknown with a reason.' })
+        return
+      }
+      if (positional.length !== 2 || !options['--api-node'] || Object.keys(options).some(key => !observeFlags.includes(key))) throw usage('Use network observe --api-node <node> [--api-bridge <bridge>].')
+      credentials = await resolveCredentials({ ...(options['--config'] ? { config: options['--config'] } : {}), ...(options['--profile'] ? { profile: options['--profile'] } : {}) })
+      if (options['--session']) credentials = useSession(credentials, options['--session'])
+      output({ ...await observeCommand(credentials, options['--api-node'], options['--api-bridge'] ? [options['--api-bridge']] : []), credential: credentials.diagnostics })
       return
     }
     if (task) positional.splice(0, 2, task === 'cancel' ? 'delete' : 'get', `/nodes/{node}/tasks/{upid}${task === 'cancel' ? '' : task === 'log' ? '/log' : '/status'}`)

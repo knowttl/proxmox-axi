@@ -233,6 +233,7 @@ Renames, nested groups, group-rule interfaces and cluster/node reference mutatio
 This change provides private node-network inspection.
 Use `get '/nodes/{node}/network'` or `get '/nodes/{node}/network/{iface}'` with the selected profile and inherited private result pipe.
 Follow the [installed node-network guide](skills/proxmox-axi/references/node-network.md) for private pending diffs and observation limits.
+`network observe --api-node <node> [--api-bridge <bridge>]` is a private read that reports, per node, whether a network change is staged, the visible bridges, and whether a named bridge exists, is VLAN aware and carries the management address, each as a value or `unknown` with a reason.
 Network mutations are deferred until authoritative complete configuration observation and serialization-preservation safeguards can be established.
 Bridge/VLAN/bond create, update and delete, network apply/revert and OVS mutations remain refused, including through batches.
 The [network observation and preservation design](docs/design/node-network-observation.md) records what mutations would need.
