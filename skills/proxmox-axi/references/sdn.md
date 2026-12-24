@@ -137,9 +137,38 @@ The preview delivers privately every visible pending entry by view and the visib
 When nothing visible is pending, the rollback is still allowed, because hidden changes may still be discarded.
 IPAM is not rolled back, so IPAM entries can differ from the restored subnets and a later subnet delete can fail.
 The result is a success only when no visible pending change remains, and it names the release command.
-`SDN_LOCK_NOT_HELD`, `SDN_LOCK_TOKEN_REJECTED`, a 400, a 401 and a 403 change nothing, because Proxmox refuses them before the handler runs, and the error says so.
-A token refusal counts only when a complete JSON body carries it, never the status line alone.
+`SDN_LOCK_NOT_HELD`, `SDN_LOCK_TOKEN_REJECTED`, a 400, a 401 and a 403 change nothing, because Proxmox refuses them before the handler runs, and the error says so when the answer is Proxmox JSON.
+A proxy page with such a status only says that the request was refused with that status.
+A token refusal counts only when a complete JSON body with a JSON content type carries it, never the status line alone.
 A lost answer, any other provider error and a visible pending change afterwards are uncertain, may have restored only some files, and are never retried.
 
-Apply remains refused, including through batches.
+## SDN apply
+
+Apply under the same held lock, with the token as a SecretRef in the request file, for `published-current` targets.
+
+```sh
+proxmox-axi set '/cluster/sdn' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+```
+
+An apply commits ALL pending SDN changes in the cluster, including ones this account cannot see, then runs `ifreload -a` on every cluster node.
+`release-lock` is always sent as false and `force` is refused, so the lock stays held and its release is a separate confirmed operation.
+The preview and the confirmation each read and bind, and the confirmation repeats right before the one request:
+
+- the session's journaled edits since its last apply or successful rollback, and every visible pending entry, which must come from an edit of this session that succeeded or, if uncertain, matches the staged state now
+- the cluster status, which must be quorate and list every node online
+- every node's SDN dry-run, which must have no FRR diff
+- every node's network observation, which must show no staged network change and, for each VLAN zone on that node, a bridge that exists with a known VLAN awareness and a known answer whether it carries the node address
+
+Any unknown answer refuses, and no flag, setting or batch skips a gate.
+The private plan comes as one frame per part: the session, each pending view and each node, with its dry-run diff and network answers.
+The public preview gives only counts per pending kind and per node, the visibility limits and, by node, any VLAN zone bridge that carries the node address.
+The result is `accepted` with a UPID, which proves the commit but not any reload.
+Follow it with `proxmox-axi task wait --api-node <node> --api-upid <UPID> --journal <id>`, which then reads every node's reload task: all OK is a success, a reload still running is running, and anything else is a partly applied, uncertain result that names each node.
+A finished reload shows that the reload ran, so also read each node's dry-run privately, where no diff means its generated SDN files match.
+`SDN_LOCK_NOT_HELD`, `SDN_LOCK_TOKEN_REJECTED`, a 400, a 401 and a 403 change nothing.
+A lost answer, any other provider error, a visible pending change afterwards and a failed apply task are uncertain, the commit may have happened, and the lock is still held.
+Apply then stays refused in this session until a rollback succeeds or the lock is released and taken again.
+The tool cannot know whether a subnet restored by an earlier rollback lacks its IPAM entry, so no preview warns about it.
+
+Neither rollback nor apply is admitted through batches.
 Do not bypass a refusal or infer that inspection makes a later change or apply safe.

@@ -1,12 +1,12 @@
 import { setTimeout } from 'node:timers/promises'
 import type { Credentials } from './credentials.js'
-import { buildPath, selectContract, validateResponse } from './contract.js'
+import { buildPath, findContract, selectContract, validateResponse } from './contract.js'
 import { executeRead } from './transport.js'
 import { Failure } from './errors.js'
 import { journalOwner, openJournal, taskCommand } from './writes.js'
 import { publicChildren, reconciliationValue, type JournalRecord } from './journal.js'
 
-type TaskStatus = 'running' | 'success' | 'failed'
+type TaskStatus = 'running' | 'success' | 'failed' | 'uncertain'
 
 function outcome(data: unknown, node: string, upid: string): TaskStatus {
   if (!data || typeof data !== 'object') throw invalid()
@@ -26,6 +26,8 @@ export async function taskOperation(credentials: Credentials, command: string, v
   const journal = journalId ? await openJournal() : undefined
   const record = journal ? await ownedRecord(credentials, journalId!, journal) : undefined
   if (record && record.upid !== upid && !containsUpid(record.children, upid)) throw new Failure('INVALID_INPUT', 'Task is not associated with this intent.', 'Use the UPID in the retained journal.', 2)
+  // An SDN apply commits before its task starts, so the task outcome says nothing certain about the commit or any node.
+  const committed = record?.upid === upid ? applyUncertainty(record) : undefined
   const deadline = performance.now() + waitMs
   let status: TaskStatus = 'running'
   let data: unknown
@@ -54,10 +56,62 @@ export async function taskOperation(credentials: Credentials, command: string, v
     if (command !== 'wait' || status !== 'running' || performance.now() >= deadline) break
     await setTimeout(Math.min(250, Math.max(0, deadline - performance.now())))
   } while (performance.now() < deadline)
-  if (status === 'failed') process.exitCode = 1
+  let applied: { reloads: NodeReload[], note: string } | undefined
+  if (committed !== undefined && status !== 'running' && record?.nodes && journal) {
+    const reloads = await nodeReloads(credentials, record.nodes, data as Record<string, unknown>)
+    const settled = applyOutcome(status, reloads, committed)
+    status = settled.status
+    applied = { reloads, note: settled.note }
+    await journal.update(record.id, current => { current.status = status; current.observation = { at: Date.now(), nodes: reloads } })
+  }
+  if (status === 'failed' || status === 'uncertain') process.exitCode = 1
   const { status: processState, ...details } = data as Record<string, unknown>
   return { upid, status, data: credentials.results.sanitize({ processState, ...details }), ...(command === 'wait' && status === 'running' ? { wait: 'deadline-reached' } : {}),
+    ...(applied ? { nodes: applied.reloads, note: applied.note } : {}),
     help: status === 'running' ? [taskCommand('status')] : [] }
+}
+
+type NodeReload = { node: string, reload: 'reloaded' | 'failed' | 'running' | 'missing' | 'unreadable' }
+
+// The apply task runs pvesh set /nodes/<node>/network for every node, which starts a srvreload task there as the same user.
+// The earliest such task since the apply started is taken as that node's reload, so a reload by the same user in that window could be counted instead.
+async function nodeReloads(credentials: Credentials, nodes: string[], parent: Record<string, unknown>): Promise<NodeReload[]> {
+  const contract = selectContract('GET', '/nodes/{node}/tasks', 'published-current')
+  const reloads: NodeReload[] = []
+  for (const node of nodes) {
+    let rows: Record<string, unknown>[]
+    try {
+      rows = validateResponse(await executeRead(credentials, buildPath(contract, { node, typefilter: 'srvreload', since: parent.starttime, userfilter: parent.user, source: 'all' })),
+        contract.returns) as Record<string, unknown>[]
+    } catch (error) {
+      if (!(error instanceof Failure)) throw error
+      reloads.push({ node, reload: 'unreadable' })
+      continue
+    }
+    const task = rows.filter(row => row.type === 'srvreload' && row.node === node && row.user === parent.user && Number(row.starttime) >= Number(parent.starttime))
+      .sort((a, b) => Number(a.starttime) - Number(b.starttime))[0]
+    reloads.push({ node, reload: !task ? 'missing' : task.status === undefined || task.endtime === undefined ? 'running' : task.status === 'OK' ? 'reloaded' : 'failed' })
+  }
+  return reloads
+}
+
+function applyOutcome(parent: TaskStatus, reloads: NodeReload[], uncertain: string): { status: TaskStatus, note: string } {
+  const named = (kind: NodeReload['reload']) => reloads.filter(row => row.reload === kind).map(row => row.node)
+  const counts = `${named('reloaded').length} of ${reloads.length} nodes have a reload task that ended OK.` +
+    (['failed', 'running', 'missing', 'unreadable'] as const).map(kind => named(kind).length ? ` ${reloadLabels[kind]} ${named(kind).join(', ')}.` : '').join('')
+  if (parent !== 'success') return { status: 'uncertain', note: `The apply task failed after Proxmox committed the SDN configuration, so some nodes may have reloaded and others not. ${counts} ${uncertain}` }
+  if (named('reloaded').length === reloads.length) return { status: 'success', note: `${counts} That shows that each reload ran, not that every interface came up as planned, because ifreload only warns for some failures. Read each node's SDN dry-run privately, where no diff means its generated SDN files match the committed configuration.` }
+  if (named('running').length && named('running').length + named('reloaded').length === reloads.length) return { status: 'running', note: `${counts} Wait again for the remaining reloads.` }
+  return { status: 'uncertain', note: `PARTLY APPLIED: Proxmox committed the SDN configuration, but not every node is known to have reloaded. ${counts} ${uncertain}` }
+}
+
+const reloadLabels = { failed: 'Reload failed on', running: 'Still reloading on', missing: 'No reload task found on', unreadable: 'Reload tasks could not be read on' }
+
+// The uncertainty note of the SDN apply, when the record is one.
+function applyUncertainty(record: JournalRecord): string | undefined {
+  const contract = findContract('PUT', record.path, 'published-current')
+  const binding = contract?.policy.stateBinding
+  return contract?.id === record.operation && binding?.kind === 'sdn' && binding.pendingViews === 'apply' ? binding.uncertain ?? '' : undefined
 }
 
 function containsUpid(children: JournalRecord['children'], upid: string): boolean {
@@ -140,7 +194,7 @@ export async function journalOperation(credentials: Credentials, command: string
       current.observation = { ...observation, ...(taskUnavailable ? { task: inconclusive() } : {}) }
     }))
   }
-  const { owner, fingerprint, check, session, ...safe } = record
+  const { owner, fingerprint, check, session, sdnEdit, ...safe } = record
   return { journal: { ...safe, children: publicChildren(record.children) } }
 }
 

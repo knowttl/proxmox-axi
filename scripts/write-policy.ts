@@ -37,6 +37,7 @@ export function sdnPolicyError(operation: { method: string, path: string, parame
   if (binding.lockToken === 'mint' && review.fixedInputs?.['allow-pending'] !== false) return 'the lock must fix allow-pending to false'
   // Proxmox releases the lock by default, so a route that takes release-lock must always send it as false.
   if (operation.parameters?.properties?.['release-lock'] && review.fixedInputs?.['release-lock'] !== false) return 'release-lock must be fixed to false'
+  if (operation.method === 'PUT' && operation.path === '/cluster/sdn' && binding.pendingViews !== 'apply') return 'apply must run the apply gates'
   if (binding.object && operation.method !== 'DELETE' && Object.values(binding.object.types).some(type => type.inputs.some(name => !review.allowedInputs!.includes(name)))) {
     return 'every object type input must be an allowed input'
   }
@@ -78,6 +79,22 @@ export function reviewWrite(operation: Operation) {
       reason: 'Confirmed SDN rollback under the held SDN lock, with the token as a SecretRef and release-lock fixed to false. The preview binds every pending view, and success needs no visible pending change afterwards.',
       reconciliation: { kind: 'none', reason: 'A lost or failed rollback is uncertain and may have restored only some files. The lock is still held. Read the pending views privately and never retry automatically.' },
       privileges: operation.permissions, response: operation.returns, source: 'Pinned pve-network API2/Network/SDN.pm rollback with lock_sdn_config, and Network/SDN.pm pending_config.' }
+  }
+  if (path === '/cluster/sdn' && method === 'PUT' && name === 'reload' && operation.allowtoken !== 0 && operation.parameters.properties?.['lock-token']) {
+    return { effect: 'write', transport: 'json', secrets: 'private-result', releases: ['published-current'],
+      stateBinding: { kind: 'sdn', lockToken: 'require', lockError: 'could not commit SDN config', pendingViews: 'apply',
+        uncertain: 'The commit may have happened and node reloads may have started. The SDN lock is still held either way. Read the pending views privately, where a committed apply leaves nothing visibly pending, then the apply task if a UPID was returned, and each node\'s srvreload tasks and SDN dry-run. Never repeat the apply automatically. Apply stays refused in this session until a rollback succeeds or the lock is released and taken again.' },
+      allowedInputs: ['lock-token', 'release-lock'], requiredInputs: ['lock-token'], sensitiveInputs: ['lock-token'], fixedInputs: { 'release-lock': false },
+      confirmationWarnings: [
+        { message: 'SDN APPLY: commits ALL pending SDN configuration in the cluster, of every user and session, including changes this account cannot see, then runs ifreload -a on every cluster node.' },
+        { message: 'MANAGEMENT RISK: a reload that breaks the bridge or interface carrying a node\'s address can cut that node off. The private plan lists the interfaces in each node\'s SDN diff and the VLAN zone bridges that carry the node address.' },
+        { message: 'NO PER-NODE RESULT: Proxmox starts one reload per node in a background task, does not monitor them and only warns when one fails, so a successful task does not prove that any node reloaded.' },
+        { message: 'LATE CHANGES: an SDN edit made after the final re-read and before the request, or a node network edit staged after its check, is applied too.' },
+        { message: 'LOCK STAYS HELD: release-lock is fixed to false, so the lock is still held after the apply, and its release is a separate confirmed operation.' },
+      ],
+      reason: 'Confirmed SDN apply under the held SDN lock, with the token as a SecretRef and release-lock fixed to false. The preview and the confirmation each read and bind every pending view, the session edits, the cluster status and every node\'s dry-run and network observation, and refuse on any unexplained pending entry, unexplained uncertain edit, missing or offline node, staged node network change, FRR diff or unknown VLAN zone bridge.',
+      reconciliation: { kind: 'none', reason: 'A lost, failed or unverified apply is uncertain because Proxmox commits before it starts the reload task. The lock is still held. Read the pending views, the apply task and each node\'s reload tasks and dry-run, and never retry automatically.' },
+      privileges: operation.permissions, response: operation.returns, source: 'Pinned pve-network API2/Network/SDN.pm reload and dry-run with lock_sdn_config, and pve-manager API2/Network.pm reload_network_config.' }
   }
   // Releases without the SDN global lock have no lock-token input and keep the refused default.
   if (operation.allowtoken !== 0 && operation.parameters.properties?.['lock-token'] && ((method === 'POST' && path === '/cluster/sdn/zones' && name === 'create') ||

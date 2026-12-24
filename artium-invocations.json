@@ -2953,6 +2953,25 @@
       }
     },
     {
+      "command": "set /cluster/sdn",
+      "operationId": "OP-PUT-2555659897",
+      "method": "PUT",
+      "path": "/cluster/sdn",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-release-lock": "value"
+      }
+    },
+    {
       "command": "set /cluster/sdn/vnets/{vnet}",
       "operationId": "OP-PUT-bd6b001c5b",
       "method": "PUT",

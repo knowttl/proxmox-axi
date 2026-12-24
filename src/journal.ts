@@ -26,6 +26,10 @@ export interface JournalRecord {
   session?: string
   // The fixed code of an exact SDN provider refusal, recorded with a failed outcome.
   refusal?: string
+  // An SDN object edit: its collection and parent scope, and keyed fingerprints of its ID and of its staged state before and after.
+  sdnEdit?: SdnEditRecord
+  // The cluster nodes an SDN apply reloads, which following its task checks one by one.
+  nodes?: string[]
   created: number
   updated: number
   upid?: string
@@ -35,6 +39,8 @@ export interface JournalRecord {
   observation?: unknown
   check?: { path: string, expected: Record<string, string>, booleans?: string[] }
 }
+
+export interface SdnEditRecord { collection: string, scope: Record<string, string>, target: string, before: string | null, after: string | null }
 
 export function reconciliationValue(name: string, value: unknown): unknown {
   // Guest descriptions are stored as configuration comments with trailing newlines.

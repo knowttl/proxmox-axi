@@ -30,7 +30,8 @@ const views: Record<string, unknown> = {
 const dryRun = '/cluster/sdn/dry-run'
 const diffs = { 'interfaces-diff': `--- /etc/network/interfaces.d/sdn\n+auto ${vnet}\n+# ${canary}\n` }
 const mutations: [string, string, Row][] = [
-  ['set', '/cluster/sdn', { 'lock-token': { env: 'SDN_LOCK' } }],
+  ['create', '/cluster/sdn/controllers', { controller: 'ctla', type: 'bgp', asn: 65000, 'lock-token': { env: 'SDN_LOCK' } }],
+  ['create', '/cluster/sdn/ipams', { ipam: 'ipama', type: 'pve', 'lock-token': { env: 'SDN_LOCK' } }],
 ]
 const grants = mutations.map(([verb, route]) => id(({ create: 'POST', set: 'PUT', delete: 'DELETE' } as Record<string, string>)[verb]!, route))
 
@@ -175,7 +176,7 @@ test('private SDN pending views and per-node dry-run reads', async t => {
     version = '9.2.1'
   })
 
-  await t.test('SDN apply stays refused with grants', async () => {
+  await t.test('SDN writes outside the admitted phases stay refused with grants', async () => {
     const from = requests.length
     for (const [verb, route, api] of mutations) for (const flags of [['--preview'], ['--confirm', 'synthetic.confirmation']]) {
       const refused = await command(verb, route, api, ['--catalogue', 'published-current', ...flags])
@@ -198,14 +199,14 @@ test('SDN discovery exposes only private reads of the admitted views and the loc
   assert.deepEqual(sdn.map(entry => entry.command).sort(), [...Object.keys(views).map(route => `get ${route}`), `get ${dryRun}`, ...arrays,
     'create /cluster/sdn/lock', 'delete /cluster/sdn/lock', 'create /cluster/sdn/zones', 'set /cluster/sdn/zones/{zone}', 'delete /cluster/sdn/zones/{zone}',
     'create /cluster/sdn/vnets', 'set /cluster/sdn/vnets/{vnet}', 'delete /cluster/sdn/vnets/{vnet}', 'create /cluster/sdn/vnets/{vnet}/subnets',
-    'set /cluster/sdn/vnets/{vnet}/subnets/{subnet}', 'delete /cluster/sdn/vnets/{vnet}/subnets/{subnet}', 'create /cluster/sdn/rollback'].sort())
+    'set /cluster/sdn/vnets/{vnet}/subnets/{subnet}', 'delete /cluster/sdn/vnets/{vnet}/subnets/{subnet}', 'create /cluster/sdn/rollback', 'set /cluster/sdn'].sort())
   const zoneFlags: Record<string, string[]> = { 'create /cluster/sdn/zones': ['api-bridge', 'api-ipam', 'api-mtu', 'api-nodes', 'api-type', 'api-zone'],
     'set /cluster/sdn/zones/{zone}': ['api-bridge', 'api-delete', 'api-ipam', 'api-mtu', 'api-nodes', 'api-zone'], 'delete /cluster/sdn/zones/{zone}': ['api-zone'],
     'create /cluster/sdn/vnets': ['api-alias', 'api-tag', 'api-vlanaware', 'api-vnet', 'api-zone'],
     'set /cluster/sdn/vnets/{vnet}': ['api-alias', 'api-delete', 'api-tag', 'api-vlanaware', 'api-vnet', 'api-zone'], 'delete /cluster/sdn/vnets/{vnet}': ['api-vnet'],
     'create /cluster/sdn/vnets/{vnet}/subnets': ['api-gateway', 'api-subnet', 'api-type', 'api-vnet'],
     'set /cluster/sdn/vnets/{vnet}/subnets/{subnet}': ['api-delete', 'api-gateway', 'api-subnet', 'api-vnet'],
-    'delete /cluster/sdn/vnets/{vnet}/subnets/{subnet}': ['api-subnet', 'api-vnet'], 'create /cluster/sdn/rollback': ['api-release-lock'] }
+    'delete /cluster/sdn/vnets/{vnet}/subnets/{subnet}': ['api-subnet', 'api-vnet'], 'create /cluster/sdn/rollback': ['api-release-lock'], 'set /cluster/sdn': ['api-release-lock'] }
   for (const entry of sdn) {
     assert.equal(entry.privateResult, true)
     const route = entry.command.split(' ')[1]!

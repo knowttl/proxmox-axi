@@ -166,7 +166,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     const id = journal.newId()
     const record: JournalRecord = { version: 1, id, fingerprint, owner: journalOwner(journal, credentials), origin: credentials.origin, identity: credentials.tokenId,
       operation: call.contract.id, path: call.contract.path, target: call.wire.split('?')[0]!, ...(typeof values.node === 'string' ? { node: values.node } : {}),
-      status: 'preview', ...(sdn?.session ? { session: sdn.session } : {}), created: Date.now(), updated: Date.now(), reconciliation: call.contract.policy.reconciliation!,
+      status: 'preview', ...(sdn?.session ? { session: sdn.session } : {}), ...(sdn?.edit ? { sdnEdit: sdn.edit } : {}), ...(sdn?.nodes ? { nodes: sdn.nodes } : {}), created: Date.now(), updated: Date.now(), reconciliation: call.contract.policy.reconciliation!,
       children: childRecords(call, journal) }
     const check = reconciliationCheck(call, journal)
     if (check) record.check = check
@@ -178,11 +178,13 @@ export async function writeOperation(credentials: Credentials, initial: Contract
       if (rules.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: rules.warnings })
     }
     const sdnPlan = sdn?.plan ?? sdn?.discard
-    if (sdnPlan) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), sdnPlan)
+    const frames = sdn?.frames ?? (sdnPlan ? [sdnPlan] : [])
+    if (frames.length) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), ...frames)
     if (sdn?.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: sdn.warnings })
     return { status: 'preview', id, operation: record.operation, confirmation: `${id}.${fingerprint}`,
       expiresInSeconds: 300, reconciliation: record.reconciliation, children: publicChildren(record.children),
-      ...(rules || sdnPlan ? { privatePlan: true } : {}), ...(sdnPlan ? { visibility: sdnPlan.visibility } : {}), ...(sdn?.records ? { session: sdn.records } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
+      ...(rules || frames.length ? { privatePlan: true } : {}), ...(frames.length ? { visibility: 'unknown' } : {}), ...(sdn?.records ? { session: sdn.records } : {}),
+      ...(sdn?.summary ? { apply: sdn.summary } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
   }
   const [id, approval, extra] = (options.confirmation ?? '').split('.')
   if (!id || !approval || extra) throw new Failure('CONFIRMATION_REQUIRED', 'Execution requires an exact preview confirmation.', 'Run the same command with --preview first.')
@@ -196,7 +198,8 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     try {
       return await journal.update(id, current => {
         current.status = outcome.status
-        if (outcome.upid) current.upid = outcome.upid
+        // A cluster route has no node input, and its task runs on the node its UPID names.
+        if (outcome.upid) { current.upid = outcome.upid; current.node ??= outcome.upid.split(':')[1]! }
         if (outcome.session) current.session = outcome.session
         if (outcome.refusal) current.refusal = outcome.refusal
         mergeOutcomes(current.children, outcome.children)
@@ -206,6 +209,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
   }
   let data: unknown
   let outcome: Outcome
+  let upid: string | undefined
   let transfer: unknown
   try {
     const [path, body] = call.wire.split('?')
@@ -217,9 +221,10 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     } else data = await executeRequest(credentials, query ? call.wire : path!, { method: call.contract.method, ...(!query && body ? { body } : {}) })
     if (privateResult(call)) registerResults(call, data, credentials.results)
     if (!options.transport || data !== null) validateOperationResponse(data, call.contract)
+    outcome = resultStatus(call, data, credentials.results)
+    upid = outcome.upid
     if (rules) await verifyRules(credentials, call.contract, call.values, rules)
     if (sdn) await verifySdn(credentials, call.contract, call.values, sdn)
-    outcome = resultStatus(call, data, credentials.results)
     if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, credentials.origin, data as string)
     if (privateResult(call) && !options.transport) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), data)
   } catch (error) {
@@ -234,10 +239,12 @@ export async function writeOperation(credentials: Credentials, initial: Contract
       if (call.contract.policy.stateBinding?.kind !== 'sdn') throw error
       // Proxmox checks authentication, parameters and the route permission before the SDN handler runs.
       const privilege = error.httpStatus === 403 ? documentedPrivilege(call.contract) : undefined
-      throw new Failure(error.code, `${error.message} Proxmox refused the request before the handler ran, so nothing was changed.${privilege ? ` The vendored contract documents ${privilege}.` : ''}`,
+      // Only a Proxmox answer proves that Proxmox refused it, so a proxy page names the status alone.
+      const refused = error.vendorAnswer ? 'Proxmox refused the request before the handler ran, so nothing was changed.' : `The request was refused with HTTP ${error.httpStatus}.`
+      throw new Failure(error.code, `${error.message} ${refused}${privilege ? ` The vendored contract documents ${privilege}.` : ''}`,
         error.next, error.exitCode, error.httpStatus)
     }
-    await saveOutcome({ status: 'uncertain' })
+    await saveOutcome({ status: 'uncertain', ...(upid ? { upid } : {}) })
     throw new Failure(error instanceof Failure && error.code === 'DELIVERY_UNCERTAIN' ? 'DELIVERY_UNCERTAIN' : 'WRITE_UNCERTAIN',
       `Write or private delivery outcome is uncertain; journal ${id}.${error instanceof Failure ? ` ${error.code}: ${credentials.results.redact(error.message)}` : ''}${uncertainNote(call.contract)}`,
       `Run proxmox-axi journal reconcile ${id}; do not repeat the mutation.${!(error instanceof Failure) ? '' : error.code === 'OUTPUT_LIMIT' ?
