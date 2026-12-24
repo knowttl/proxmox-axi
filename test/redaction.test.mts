@@ -124,10 +124,10 @@ test('a protected value that is not the own credential is hidden in its plain, U
   results.register('caller/value+1')
   for (const form of ['caller/value+1', 'caller%2Fvalue%2B1', 'Y2FsbGVyL3ZhbHVlKzE=', 'Y2FsbGVyL3ZhbHVlKzE']) assert.equal(results.redact(`<${form}>`), '<[REDACTED]>')
   assert.equal(results.redact('caller%2fvalue%2b1'), 'caller%2fvalue%2b1')
-  // Without the own credential in the text, each value is replaced in turn, and a match that overlaps an earlier one stays as it is.
+  // Values that overlap are found in the original text and hidden as one, so no part of either stays visible.
   const short = new PrivateResults()
   for (const value of ['\\', 'bcd', 'de']) short.register(value)
-  assert.equal(short.redact('\\\\ abcde'), '[REDACTED][REDACTED] a[REDACTED]e')
+  assert.equal(short.redact('\\\\ abcde'), '[REDACTED] a[REDACTED]')
   short.registerOwn('own-credential-value')
   short.register('value-tail')
   assert.equal(short.redact('<own-credential-value-tail>'), '<[REDACTED]>')
@@ -163,4 +163,61 @@ test('a cut never splits a marker', () => {
   assert.equal(clip('short [REDACTED]', 1024), 'short [REDACTED]')
   assert.equal(clip('ab[REDACTED]cd', 12), 'ab[REDACTED]')
   assert.equal(clip('ab[REDACTED]cd', 11), 'ab')
+})
+
+// The hiding rule of release 0.1.4, kept as it was: each value in turn, the longest first.
+function earlier(text: string, secrets: string[]): string {
+  for (const secret of [...new Set(secrets)].sort((a, b) => b.length - a.length)) {
+    for (const form of plainForms(secret)) text = text.replaceAll(form, '[REDACTED]')
+  }
+  return text
+}
+
+const plainForms = (secret: string) => [secret, encodeURIComponent(secret), new URLSearchParams({ v: secret }).toString().slice(2),
+  JSON.stringify(secret).slice(1, -1), Buffer.from(secret).toString('base64'), Buffer.from(secret).toString('base64url')]
+
+// Every place of every form in the original text, with overlapping places joined.
+function joined(text: string, secrets: string[]): string {
+  const places = secrets.flatMap(plainForms).flatMap(form => {
+    const found: [number, number][] = []
+    for (let at = text.indexOf(form); at !== -1; at = text.indexOf(form, at + 1)) found.push([at, at + form.length])
+    return found
+  }).sort((a, b) => a[0] - b[0])
+  let result = '', from = 0
+  for (let index = 0; index < places.length;) {
+    let [start, end] = places[index++]!
+    while (index < places.length && places[index]![0] < end) end = Math.max(end, places[index++]![1])
+    result += `${text.slice(from, start)}[REDACTED]`
+    from = end
+  }
+  return result + text.slice(from)
+}
+
+test('a seeded sample shows nothing that release 0.1.4 hid and leaves no part of an overlap', () => {
+  let state = 20260, wider = 0
+  const next = (limit: number) => { state = (state * 1103515245 + 12345) % 2147483648; return Math.floor(state / 2147483648 * limit) }
+  const pick = <T,>(list: readonly T[]) => list[next(list.length)]!
+  const word = (length: number) => Array.from({ length }, () => pick([...'abcdefgh0123456789', ...'+/=%&"\\ \n', 'é'])).join('')
+  for (let round = 0; round < 4000; round++) {
+    const mine = [word(8 + next(24)), word(1 + next(9))], others = Array.from({ length: 1 + next(4) }, () => next(3) ? word(1 + next(16)) : pick(mine).slice(next(4)) + word(3))
+    const text = Array.from({ length: 1 + next(8) }, () => {
+      const form = pick(plainForms(pick([...mine, ...others])))
+      return (next(4) ? form : form.slice(0, next(form.length))) + pick(['', '', ' ', '"', '%', '\n', word(2)])
+    }).join('')
+    const values = new PrivateResults(), results = new PrivateResults()
+    for (const secret of [...mine, ...others]) values.register(secret)
+    for (const secret of mine) results.registerOwn(secret)
+    for (const secret of others) results.register(secret)
+    const all = [...mine, ...others], before = earlier(text, all), printed = results.redact(text)
+    assert.equal(values.redact(text), joined(text, all), JSON.stringify({ text, all }))
+    // Each part that is still visible was also visible before, in the same order.
+    let at = 0
+    for (const part of printed.split('[REDACTED]')) {
+      at = before.indexOf(part, at)
+      assert.notEqual(at, -1, JSON.stringify({ text, all, printed, before }))
+      at += part.length
+    }
+    if (printed !== before) wider++
+  }
+  assert.ok(wider > 100, `${wider}`)
 })

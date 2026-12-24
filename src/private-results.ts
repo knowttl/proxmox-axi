@@ -196,9 +196,8 @@ export function clip(text: string, limit: number): string {
   return text.slice(0, start >= 0 && start + MARKER.length > limit ? start : limit)
 }
 
-// Every form is found on the original text first, so a form that overlaps the own credential is hidden together with it and leaves no part visible.
-// Among the other values an earlier one wins, so text without the own credential reads as if each value was replaced in turn.
-function hide(text: string, patterns: Pattern[], exact: string[], others: string[]): string {
+// Every form is found on the original text first, so forms that overlap are hidden together and leave no part visible.
+function hide(text: string, patterns: Pattern[], exact: string[]): string {
   let reach: Int32Array | undefined
   const found = (start: number, end: number) => {
     reach ??= new Int32Array(text.length)
@@ -215,14 +214,6 @@ function hide(text: string, patterns: Pattern[], exact: string[], others: string
     }
   }
   for (const form of exact) for (let at = text.indexOf(form); at !== -1; at = text.indexOf(form, at + 1)) found(at, at + form.length)
-  let taken: Uint8Array | undefined
-  for (const form of others) for (let at = text.indexOf(form); at !== -1;) {
-    const end = at + form.length
-    taken ??= new Uint8Array(text.length)
-    const free = !taken.subarray(at, end).includes(1)
-    if (free) { taken.fill(1, at, end); found(at, end) }
-    at = text.indexOf(form, free ? end : at + 1)
-  }
   if (!reach) return text
   let result = '', from = 0
   for (let at = 0; at < text.length; at++) {
@@ -263,8 +254,7 @@ export class PrivateResults {
   }
 
   redact(text: string): string {
-    return hide(text, [...this.own.values()].flat(), [...this.own.keys()].flatMap(protectedForms),
-      [...this.secrets].sort((a, b) => b.length - a.length).flatMap(protectedForms))
+    return hide(text, [...this.own.values()].flat(), [...this.own.keys(), ...this.secrets].flatMap(protectedForms))
   }
 
   sanitize(value: unknown): unknown {
@@ -281,7 +271,7 @@ export class PrivateResults {
   private providerKeys(keys: string[]): string[] {
     const own = [...this.own].filter(([secret]) => Buffer.byteLength(secret) >= MIN_ENCODED)
     const patterns = own.flatMap(([, forms]) => forms), exact = own.flatMap(([secret]) => protectedForms(secret))
-    const hidden = keys.map(key => hide(key, patterns, exact, []))
+    const hidden = keys.map(key => hide(key, patterns, exact))
     const taken = new Set(keys.filter((key, index) => hidden[index] === key))
     return hidden.map((name, index) => {
       if (name === keys[index]) return name

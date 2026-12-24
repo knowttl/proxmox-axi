@@ -544,7 +544,7 @@ Inside a longer base64 text, a value of at least eight bytes is hidden at each b
 A shorter value stays visible there, for example a six-digit one-time code that is encoded together with other text.
 Provider object keys that contain one of these values of at least eight bytes are hidden too, and hidden keys that would become equal get a number.
 Other protected values, such as SecretRef inputs, are hidden in plain, percent-encoded, JSON-escaped and base64 form.
-A protected value that overlaps the tool's own credential is hidden together with it.
+Protected values that overlap are found in the original text and hidden together, so no part of either stays visible.
 Only provider free text is scanned; generated metadata and binary messages retain their reviewed channels.
 
 ## Configuration
