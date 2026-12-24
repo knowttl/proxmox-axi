@@ -254,7 +254,10 @@ The lock is taken with `allow-pending` fixed to false, and its token is delivere
 Forced release is refused.
 Zones of type `simple` and `vlan`, VNets in those zones, and subnets of those VNets in zones with no IPAM or the `pve` IPAM, are created, updated and deleted under that lock, each with a private preview and an exact confirmation, as the [installed SDN guide](skills/proxmox-axi/references/sdn.md) describes.
 An explicit rollback under the held lock discards all pending SDN changes of every user, keeps the lock held, and does not restore IPAM.
-Apply remains refused, including through batches, until its [issue 74](https://github.com/knowttl/proxmox-axi/issues/74) phase lands.
+A confirmed apply with `set /cluster/sdn` under the held lock commits all pending SDN changes and reloads the network on every node, only when every visible pending change comes from this session's journaled edits and every node passes its dry-run and network checks.
+It keeps the lock held, and `task wait` with its journal ID follows the reload of each node and reports a partly applied result as such.
+For an SDN write, a 400, 401 or 403 that is not Proxmox's own JSON answer is uncertain, not failed.
+Neither rollback nor apply is admitted through batches.
 
 ### Guest power control
 

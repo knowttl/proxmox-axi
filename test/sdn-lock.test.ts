@@ -59,7 +59,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
           json ? JSON.stringify({ data: null, message }) : 'not json')
       if (route === '/version' || route === '/nodes/node-a/version') return send(200, { data: { version: fake.version, release: 'synthetic', repoid: 'synthetic' } })
       if (route === lock) {
-        if (fake.mode === 'forbidden') return send(403, {})
+        if (fake.mode === 'forbidden') return send(403, { data: null, message: 'Permission check failed (/sdn, SDN.Allocate)' })
         if (fake.reply) return refuse(fake.reply.message, fake.reply.json)
         if (request.method === 'POST') {
           // Upstream refuses a second lock and refuses pending changes unless allow-pending is set, both with HTTP 500.

@@ -65,12 +65,15 @@ export class PrivateResults {
     return fd
   }
 
-  async deliver(binding: ResultBinding, payload: unknown): Promise<void> {
-    const bytes = Buffer.from(JSON.stringify({ version: 1, binding, payload }))
-    if (bytes.length > 65536) throw new Failure('OUTPUT_LIMIT', 'Private result exceeds the 65536-byte frame; nothing was delivered.', 'Read a narrower view; private results are never truncated or split.')
-    const header = Buffer.alloc(4)
-    header.writeUInt32BE(bytes.length)
-    const frame = Buffer.concat([header, bytes])
+  // Every frame is checked before the first is written, so an oversized one delivers nothing.
+  async deliver(binding: ResultBinding, ...payloads: unknown[]): Promise<void> {
+    const frames = payloads.map(payload => {
+      const bytes = Buffer.from(JSON.stringify({ version: 1, binding, payload }))
+      if (bytes.length > 65536) throw new Failure('OUTPUT_LIMIT', 'Private result exceeds the 65536-byte frame; nothing was delivered.', 'Read a narrower view; private results are never truncated or split.')
+      const header = Buffer.alloc(4)
+      header.writeUInt32BE(bytes.length)
+      return Buffer.concat([header, bytes])
+    })
     try {
       const fd = this.sink()
       let pipe = pipes.get(fd)
@@ -82,14 +85,16 @@ export class PrivateResults {
         pipes.set(fd, pipe)
       }
       const channel = pipe
-      await new Promise<void>((resolve, reject) => {
-        const deadline = setTimeout(() => { channel.destroy(); reject(deliveryFailure()) }, 5000)
-        channel.write(frame, error => {
-          clearTimeout(deadline)
-          if (error) reject(deliveryFailure())
-          else resolve()
+      for (const frame of frames) {
+        await new Promise<void>((resolve, reject) => {
+          const deadline = setTimeout(() => { channel.destroy(); reject(deliveryFailure()) }, 5000)
+          channel.write(frame, error => {
+            clearTimeout(deadline)
+            if (error) reject(deliveryFailure())
+            else resolve()
+          })
         })
-      })
+      }
     } catch { throw deliveryFailure() }
   }
 }

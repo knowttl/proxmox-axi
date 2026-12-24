@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { lstat, mkdir, open, readFile, readdir, rename, rm, rmdir, unlink } from 'node:fs/promises'
 import { constants, watch } from 'node:fs'
 import { execFile } from 'node:child_process'
@@ -26,6 +26,10 @@ export interface JournalRecord {
   session?: string
   // The fixed code of an exact SDN provider refusal, recorded with a failed outcome.
   refusal?: string
+  // An SDN object edit: its collection and parent scope, and keyed fingerprints of its ID and of its staged state before and after.
+  sdnEdit?: SdnEditRecord
+  // The cluster nodes an SDN apply reloads, which following its task checks one by one.
+  nodes?: string[]
   created: number
   updated: number
   upid?: string
@@ -35,6 +39,8 @@ export interface JournalRecord {
   observation?: unknown
   check?: { path: string, expected: Record<string, string>, booleans?: string[] }
 }
+
+export interface SdnEditRecord { collection: string, scope: Record<string, string>, target: string, before: string | null, after: string | null }
 
 export function reconciliationValue(name: string, value: unknown): unknown {
   // Guest descriptions are stored as configuration comments with trailing newlines.
@@ -141,14 +147,29 @@ export class Journal {
   }
 
   private async locked<T>(id: string, action: () => Promise<T>): Promise<T> {
-    const path = `${this.path(id)}.lock`
+    const release = await this.acquire(`${this.path(id)}.lock`, 5000)
+    try { return await action() } finally { await release() }
+  }
+
+  // One exclusive lock per SDN session, held by a confirmed SDN write from its state check until its intent is saved.
+  // A waiter checks the holder every second, so a crashed holder's lock is removed as for a record lock, and it gives up after 300 seconds, when its confirmation has expired.
+  async holdSession(session: string): Promise<() => Promise<void>> {
+    if (!/^[a-f0-9]{64}$/.test(session)) throw unavailable()
+    return this.acquire(join(this.directory, `sdn-${session}.lock`), 300_000, 1000,
+      () => new Failure('SDN_SESSION_BUSY', 'Another confirmed SDN write of this session held the session for 300 seconds. Nothing was sent.', 'Read the journal of the session, then preview again.'))
+  }
+
+  private async acquire(path: string, wait: number, poll?: number, busy = unavailable): Promise<() => Promise<void>> {
     const candidate = `${path}.${randomUUID()}`
     const owner = Buffer.from(JSON.stringify({ pid: process.pid, start: await processStart(process.pid), nonce: randomUUID() })).toString('base64url')
     await mkdir(candidate, { mode: 0o700 })
     let notify = () => {}, expired = false, watchError: Error | undefined
-    const watcher = watch(this.directory, (_event, name) => { if (name === `${id}.json.lock`) notify() })
+    let watcher: ReturnType<typeof watch>
+    try { watcher = watch(this.directory, (_event, name) => { if (name === basename(path)) notify() }) }
+    catch (error) { await rm(candidate, { recursive: true, force: true }); throw error }
     watcher.on('error', error => { watchError = error; notify() })
-    const deadline = setTimeout(() => { expired = true; notify() }, 5000)
+    const deadline = setTimeout(() => { expired = true; notify() }, wait)
+    const check = poll ? setInterval(() => notify(), poll) : undefined
     let acquired = false
     try {
       const marker = await open(join(candidate, owner), 'wx', 0o600)
@@ -167,17 +188,17 @@ export class Journal {
           const retained = JSON.parse(Buffer.from(owners[0]!, 'base64url').toString()) as { pid: number, start: string }
           if (!Number.isSafeInteger(retained.pid) || retained.pid <= 0 || typeof retained.start !== 'string') throw unavailable()
           if (await processStart(retained.pid) !== retained.start) { await removeLockOwner(path, owners[0]); continue }
-          if (expired) throw unavailable()
+          if (expired) throw busy()
           await changed
         }
       }
-      return await action()
     } finally {
       clearTimeout(deadline)
+      clearInterval(check)
       watcher.close()
-      if (acquired) await removeLockOwner(path, owner)
-      else await rm(candidate, { recursive: true, force: true })
+      if (!acquired) await rm(candidate, { recursive: true, force: true })
     }
+    return () => removeLockOwner(path, owner)
   }
 
   async read(id: string): Promise<JournalRecord> {
@@ -207,7 +228,7 @@ export class Journal {
       const record = await this.read(id)
       if (record.session === session) records.push(record)
     }
-    return records.sort((a, b) => a.created - b.created)
+    return records.sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   }
 
   async claim(id: string): Promise<void> {

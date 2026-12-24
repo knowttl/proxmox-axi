@@ -60,8 +60,9 @@ export interface Contract {
     fixedInputs?: Record<string, string | number | boolean>, reconciliation?: { kind: string, path?: string, reason: string },
     confirmationWarnings?: { message: string, when?: { input: string, values: (string | number | boolean)[] } }[],
     stateBinding?: { kind: 'firewall-rules', path: string } | { kind: 'sdn', lockToken: 'mint' | 'require', lockError: string, object?: SdnObject,
-      // A rollback reads and binds every pending view, and succeeds only when none is visibly pending afterwards.
-      pendingViews?: 'discard',
+      // A rollback or an apply reads and binds every pending view, and succeeds only when none is visibly pending afterwards.
+      // An apply also needs every visible pending entry explained by this session's edits and every cluster node checked.
+      pendingViews?: 'discard' | 'apply',
       // What an uncertain outcome may already have changed, or still holds, outside the staged configuration.
       uncertain?: string } }
   invocation: unknown

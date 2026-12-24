@@ -25,6 +25,11 @@ export function backupVolumePattern(family?: 'qemu' | 'lxc'): string {
   return `^[A-Za-z][A-Za-z0-9._-]*:backup/(?:${archive}|${pbs})$`
 }
 
+// pve-common split_list, which reads every pve-node-list: NUL-separated when it has a NUL, otherwise split on commas, semicolons and whitespace.
+export function nodeList(value: string): string[] {
+  return value.includes('\0') ? value.split('\0') : value.split(/[\s,;]+/).filter(Boolean)
+}
+
 export function namedFormatPattern(name: string): string | undefined {
   if (name === 'pve-firewall-group') return '^[a-z][a-z0-9_-]{1,17}$(?![\\s\\S])'
   if (name === 'pve-firewall-member') return namedFormatPattern('pve-firewall-address')!.replace('^', '^(?!.*\/0$)')
@@ -36,7 +41,7 @@ export function namedFormatPattern(name: string): string | undefined {
   if (name === 'pve-firewall-protocol') return '^(?:tcp|udp|icmp|icmpv6)$'
   if (name === 'pve-firewall-interface') return '^[A-Za-z][A-Za-z0-9._-]{1,19}$'
   if (name === 'pve-backup-volume') return backupVolumePattern()
-  // pve-node-list also splits on spaces and semicolons upstream, but reviewed SDN zone inputs accept commas only.
+  // pve-node-list also splits on spaces and semicolons upstream, as nodeList does, but reviewed SDN zone inputs accept commas only.
   if (name === 'pve-sdn-node-list') return '^[A-Za-z0-9][A-Za-z0-9.-]*(?:,[A-Za-z0-9][A-Za-z0-9.-]*)*$(?![\\s\\S])'
   // A subnet is created from its CIDR and then named by the staged ID Proxmox derives, zone-network-mask.
   if (name === 'pve-sdn-subnet-cidr') return `^${subnet('/')}$(?![\\s\\S])`
