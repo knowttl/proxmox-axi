@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.2.0](https://github.com/knowttl/proxmox-axi/compare/proxmox-axi-v0.1.4...proxmox-axi-v0.2.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* Writes now work without any setting, for file and environment profiles, and Proxmox permissions decide. `PROXMOX_AXI_READ_ONLY=true` refuses every write, and a profile `writes.operations` list refuses every operation not on it, all of them when it is empty. A host keeps the earlier defaults, where a profile without a list allows no write and the host list must also grant each operation, by setting `PROXMOX_AXI_HOSTED=1`. `PROXMOX_AXI_HOST_OPERATIONS` or `PROXMOX_AXI_ACTOR` also mark a hosted run.
+
+### Features
+
+* add a private per-node network observation for the SDN apply preview ([#106](https://github.com/knowttl/proxmox-axi/issues/106)) ([f7395c5](https://github.com/knowttl/proxmox-axi/commit/f7395c5f81a0ae2a218f6869660dadd2176f42d7))
+* admit a confirmed SDN apply after every session and node gate ([#112](https://github.com/knowttl/proxmox-axi/issues/112)) ([96e7812](https://github.com/knowttl/proxmox-axi/commit/96e78128984b0de66f4c7a5c15da4626befbcbb4))
+* admit an explicit SDN rollback under the held lock ([#111](https://github.com/knowttl/proxmox-axi/issues/111)) ([4922caa](https://github.com/knowttl/proxmox-axi/commit/4922caa243522d27c57e15448883380287e544a4))
+* admit private SDN pending views and per-node dry-run reads ([#105](https://github.com/knowttl/proxmox-axi/issues/105)) ([c325c07](https://github.com/knowttl/proxmox-axi/commit/c325c07cd413d1cf492a7208bd2de8c728af2c8e))
+* admit SDN subnet create, update and delete with the IPAM gate ([#110](https://github.com/knowttl/proxmox-axi/issues/110)) ([517b1f1](https://github.com/knowttl/proxmox-axi/commit/517b1f1db414f16c006925a9c837f3717bcbd3fc))
+* admit SDN VNet create, update and delete with the guest reference gate ([#109](https://github.com/knowttl/proxmox-axi/issues/109)) ([e40c280](https://github.com/knowttl/proxmox-axi/commit/e40c2800404abbbc854b7334de5e3babfb765554))
+* admit SDN zone create, update and delete under the held lock ([#108](https://github.com/knowttl/proxmox-axi/issues/108)) ([dd13da9](https://github.com/knowttl/proxmox-axi/commit/dd13da9d813bfa7b0bf76031e759ecfa08d1d4eb))
+* admit the SDN global lock and token release ([#107](https://github.com/knowttl/proxmox-axi/issues/107)) ([8f899e5](https://github.com/knowttl/proxmox-axi/commit/8f899e551fd0a5b8bda1146763d2bcccc5afaaac))
+* allow writes by default with one read-only switch and harden own-credential hiding ([#114](https://github.com/knowttl/proxmox-axi/issues/114)) ([3d04ec8](https://github.com/knowttl/proxmox-axi/commit/3d04ec8a69dc9e4b43e31c75cd5857ba8b14207d))
+
+
+### Bug Fixes
+
+* confirm normal peer close during caller input ([#91](https://github.com/knowttl/proxmox-axi/issues/91)) ([748dbd8](https://github.com/knowttl/proxmox-axi/commit/748dbd8aa1aaf1a3cd78b2baced4a5bcae699937))
+* move ajv to development dependencies ([#102](https://github.com/knowttl/proxmox-axi/issues/102)) ([4cbbbe0](https://github.com/knowttl/proxmox-axi/commit/4cbbbe01287846e0412dd9dfcafa7036481af164))
+* pin the repository pnpm version in package test scratch manifests ([#96](https://github.com/knowttl/proxmox-axi/issues/96)) ([874d455](https://github.com/knowttl/proxmox-axi/commit/874d455fd90245a0803a2ce371bd8f6be873524b))
+* retired-gate guard catches dotted names, all Markdown extensions and only real changelogs ([#94](https://github.com/knowttl/proxmox-axi/issues/94)) ([31d6eb7](https://github.com/knowttl/proxmox-axi/commit/31d6eb7ad0a5def217ac8d0ad3fa025f17045c54))
+* run acceptance checks when unshare is blocked ([#82](https://github.com/knowttl/proxmox-axi/issues/82)) ([70112a5](https://github.com/knowttl/proxmox-axi/commit/70112a55d7ac42596c115f270c5967f643f11c65))
+* run the offline consumer installs from the checkout's pnpm store ([#98](https://github.com/knowttl/proxmox-axi/issues/98)) ([6cc69fb](https://github.com/knowttl/proxmox-axi/commit/6cc69fb6ac150cd27befff894df5a77fe0d4a4d6))
+* shorten only a leading home directory in the home view ([#103](https://github.com/knowttl/proxmox-axi/issues/103)) ([df2a2f5](https://github.com/knowttl/proxmox-axi/commit/df2a2f5e52bb770165559b456f42338425ba866b))
+
+
+### Performance Improvements
+
+* plain per-route contract files and standalone profile validator ([#90](https://github.com/knowttl/proxmox-axi/issues/90)) ([ccfdc65](https://github.com/knowttl/proxmox-axi/commit/ccfdc6513b46cb8424b43581b6593302727f1ae8))
+
 ## [0.1.4](https://github.com/knowttl/proxmox-axi/compare/proxmox-axi-v0.1.3...proxmox-axi-v0.1.4) (2026-11-18)
 
 
