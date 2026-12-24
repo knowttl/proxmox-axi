@@ -23,17 +23,23 @@ export interface VendorSchema {
   items?: VendorSchema
   [key: string]: unknown
 }
+// A parent is found by its ID field, which is also the input or field of its child that names it. A child without that field has no such parent.
+export interface SdnParent { collection: string, input: string, types: string[], query?: Record<string, string>, parent?: SdnParent }
 // An SDN configuration object edited under the lock. Each admitted type lists the inputs an update may set, and required ones cannot be deleted.
 export interface SdnObject {
   collection: string
   id: string
   types: Record<string, { inputs: string[], required?: string[] }>
   lists?: string[]
-  // Fields Proxmox stores on every object of this kind, and fields it may add on its own.
+  // Fields Proxmox stores on every object of this kind, and fields it adds on its own under a parent of the listed types.
   stored?: Record<string, string>
-  generated?: string[]
-  // The staged parent the object belongs to, which must be visible and of an admitted type.
-  parent?: { collection: string, input: string, types: string[] }
+  generated?: Record<string, string[]>
+  // The staged parent chain the object belongs to. Each named parent must be visible and of an admitted type.
+  parent?: SdnParent
+  // A create whose staged ID Proxmox builds from this parent field and the ID input, with the first '/' replaced by '-'.
+  createId?: { parentField: string }
+  // What an uncertain outcome may already have changed outside the staged configuration.
+  uncertain?: string
   // A delete, or an update that changes or deletes one of these inputs, needs the guest reference gate.
   guestGate?: string[]
   // The exact provider refusals that prove this operation changed nothing.

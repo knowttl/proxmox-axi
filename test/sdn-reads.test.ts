@@ -31,7 +31,6 @@ const dryRun = '/cluster/sdn/dry-run'
 const diffs = { 'interfaces-diff': `--- /etc/network/interfaces.d/sdn\n+auto ${vnet}\n+# ${canary}\n` }
 const mutations: [string, string, Row][] = [
   ['create', '/cluster/sdn/rollback', { 'lock-token': { env: 'SDN_LOCK' } }], ['set', '/cluster/sdn', { 'lock-token': { env: 'SDN_LOCK' } }],
-  ['create', '/cluster/sdn/vnets/{vnet}/subnets', { vnet, subnet: '198.51.100.0/24', type: 'subnet' }],
 ]
 const grants = mutations.map(([verb, route]) => id(({ create: 'POST', set: 'PUT', delete: 'DELETE' } as Record<string, string>)[verb]!, route))
 
@@ -198,11 +197,15 @@ test('SDN discovery exposes only private reads of the admitted views and the loc
   const arrays = Object.entries(views).filter(([, value]) => Array.isArray(value)).map(([route]) => `ls ${route}`)
   assert.deepEqual(sdn.map(entry => entry.command).sort(), [...Object.keys(views).map(route => `get ${route}`), `get ${dryRun}`, ...arrays,
     'create /cluster/sdn/lock', 'delete /cluster/sdn/lock', 'create /cluster/sdn/zones', 'set /cluster/sdn/zones/{zone}', 'delete /cluster/sdn/zones/{zone}',
-    'create /cluster/sdn/vnets', 'set /cluster/sdn/vnets/{vnet}', 'delete /cluster/sdn/vnets/{vnet}'].sort())
+    'create /cluster/sdn/vnets', 'set /cluster/sdn/vnets/{vnet}', 'delete /cluster/sdn/vnets/{vnet}', 'create /cluster/sdn/vnets/{vnet}/subnets',
+    'set /cluster/sdn/vnets/{vnet}/subnets/{subnet}', 'delete /cluster/sdn/vnets/{vnet}/subnets/{subnet}'].sort())
   const zoneFlags: Record<string, string[]> = { 'create /cluster/sdn/zones': ['api-bridge', 'api-ipam', 'api-mtu', 'api-nodes', 'api-type', 'api-zone'],
     'set /cluster/sdn/zones/{zone}': ['api-bridge', 'api-delete', 'api-ipam', 'api-mtu', 'api-nodes', 'api-zone'], 'delete /cluster/sdn/zones/{zone}': ['api-zone'],
     'create /cluster/sdn/vnets': ['api-alias', 'api-tag', 'api-vlanaware', 'api-vnet', 'api-zone'],
-    'set /cluster/sdn/vnets/{vnet}': ['api-alias', 'api-delete', 'api-tag', 'api-vlanaware', 'api-vnet', 'api-zone'], 'delete /cluster/sdn/vnets/{vnet}': ['api-vnet'] }
+    'set /cluster/sdn/vnets/{vnet}': ['api-alias', 'api-delete', 'api-tag', 'api-vlanaware', 'api-vnet', 'api-zone'], 'delete /cluster/sdn/vnets/{vnet}': ['api-vnet'],
+    'create /cluster/sdn/vnets/{vnet}/subnets': ['api-gateway', 'api-subnet', 'api-type', 'api-vnet'],
+    'set /cluster/sdn/vnets/{vnet}/subnets/{subnet}': ['api-delete', 'api-gateway', 'api-subnet', 'api-vnet'],
+    'delete /cluster/sdn/vnets/{vnet}/subnets/{subnet}': ['api-subnet', 'api-vnet'] }
   for (const entry of sdn) {
     assert.equal(entry.privateResult, true)
     const route = entry.command.split(' ')[1]!

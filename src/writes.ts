@@ -217,13 +217,13 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     if (privateResult(call)) registerResults(call, data, credentials.results)
     if (!options.transport || data !== null) validateOperationResponse(data, call.contract)
     if (rules) await verifyRules(credentials, call.contract, call.values, rules)
-    if (sdn?.plan) await verifySdn(credentials, call.contract, call.values, sdn.plan)
+    if (sdn?.plan) await verifySdn(credentials, call.contract, call.values, sdn)
     outcome = resultStatus(call, data, credentials.results)
     if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, credentials.origin, data as string)
     if (privateResult(call) && !options.transport) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), data)
   } catch (error) {
     // Authentication, permission, validation and exact SDN lock refusals prove this request was not applied.
-    const refusal = sdnRefusal(call.contract, error, call.values)
+    const refusal = sdnRefusal(call.contract, error, sdn?.plan)
     if (refusal) {
       await saveOutcome({ status: 'failed', refusal: refusal.code, children: call.children.map(notSent) })
       throw refusal
@@ -235,7 +235,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     }
     await saveOutcome({ status: 'uncertain' })
     throw new Failure(error instanceof Failure && error.code === 'DELIVERY_UNCERTAIN' ? 'DELIVERY_UNCERTAIN' : 'WRITE_UNCERTAIN',
-      `Write or private delivery outcome is uncertain; journal ${id}.${error instanceof Failure ? ` ${error.code}: ${credentials.results.redact(error.message)}` : ''}`,
+      `Write or private delivery outcome is uncertain; journal ${id}.${error instanceof Failure ? ` ${error.code}: ${credentials.results.redact(error.message)}` : ''}${uncertainNote(call.contract)}`,
       `Run proxmox-axi journal reconcile ${id}; do not repeat the mutation.${!(error instanceof Failure) ? '' : error.code === 'OUTPUT_LIMIT' ?
         ' The request was sent but its private result was discarded. Inspect the target privately instead of repeating the write.' : ` ${credentials.results.redact(error.next)}`}`)
   }
@@ -260,6 +260,11 @@ function registerResults(call: Invocation, data: unknown, results: Credentials['
     for (const [index, child] of call.children.entries()) registerResults(child, data[index]?.data, results)
   } else if (mintsLockToken(call.contract)) results.register(data)
   else if (call.contract.policy.secrets === 'private-result') results.registerMinted(data)
+}
+
+function uncertainNote(contract: Contract): string {
+  const binding = contract.policy.stateBinding
+  return binding?.kind === 'sdn' && binding.object?.uncertain ? ` ${binding.object.uncertain}` : ''
 }
 
 function mintsLockToken(contract: Contract): boolean {

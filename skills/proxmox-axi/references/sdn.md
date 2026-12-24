@@ -102,5 +102,26 @@ These previews show the visibility limits, the same text for every account, beca
 `SDN_OBJECT_EXISTS`, `SDN_TAG_IN_USE`, `SDN_TAG_REFUSED`, `SDN_SUBNETS_EXIST` and `SDN_CONFIGURATION_CHANGED` are Proxmox refusals that changed nothing.
 A lost answer, any other provider error and a staged VNet that differs from the plan afterwards are uncertain and never retried.
 
-Subnet changes, rollback and apply remain refused, including through batches.
+## SDN subnets
+
+Create, update and delete subnets under the same held lock, with the token as a SecretRef in every request file, for `published-current` targets.
+
+```sh
+proxmox-axi create '/cluster/sdn/vnets/{vnet}/subnets' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+proxmox-axi set '/cluster/sdn/vnets/{vnet}/subnets/{subnet}' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+proxmox-axi delete '/cluster/sdn/vnets/{vnet}/subnets/{subnet}' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
+```
+
+A create takes `vnet`, `subnet` as a CIDR and `gateway`, and Proxmox names the subnet `<zone>-<network>-<mask>` from the exact CIDR text.
+An update or delete takes `vnet` and that staged `subnet` ID, and the subnet must belong to that VNet.
+An update sets `gateway` or names it in `delete`.
+SNAT, DHCP ranges, the DHCP DNS server, the DNS zone prefix and a supplied `digest` are refused.
+The VNet must be visible, its zone a visible `simple` or `vlan` zone, and the zone `ipam` absent or a visible IPAM of type `pve`, at preview and again at confirmation.
+The preview delivers privately the staged subnet before and after the edit and its pending view entry, and reports `visibility: unknown`.
+IPAM changes at once, before the configuration is written, so it is not pending and a rollback does not undo it.
+In a simple zone the gateway is an address on the VNet bridge, so removing it or the subnet cuts guests off that gateway at the next apply.
+`SDN_OBJECT_EXISTS`, `SDN_VNET_VLANAWARE`, `SDN_GATEWAY_REFUSED` and `SDN_CONFIGURATION_CHANGED` are Proxmox refusals raised before any IPAM change.
+Every other outcome that is not a success is uncertain, never retried, and IPAM may already differ.
+
+Rollback and apply remain refused, including through batches.
 Do not bypass a refusal or infer that inspection makes a later change or apply safe.

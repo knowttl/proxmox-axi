@@ -73,7 +73,7 @@ The result of a rollback or apply states that the lock is still held and names t
 | --- | --- | --- |
 | Zone | `zone`, `type` of `simple` or `vlan`, `bridge` for `vlan`, `mtu`, `nodes`, `ipam` absent or `pve` | `vlan-protocol`, which only QinQ uses, `bridge-disable-mac-learning`, and every DNS, DHCP, controller, fabric, EVPN and VXLAN setting |
 | VNet | `vnet`, `zone`, `tag`, `alias`, `vlanaware` | `isolate-ports`, VNet firewall and VNet IP routes |
-| Subnet | `subnet`, `vnet`, `gateway` | `snat`, `dhcp-range`, `dhcp-dns-server`, `dnszoneprefix` |
+| Subnet | `subnet`, `vnet`, `gateway`, `type` fixed to `subnet` on create, and `delete` of `gateway` on update | `snat`, `dhcp-range`, `dhcp-dns-server`, `dnszoneprefix` |
 | Lock | none, with `allow-pending` fixed to false | `allow-pending` true |
 | Release, rollback, apply | `lock-token` | `force`, and `release-lock` other than false |
 
@@ -85,7 +85,7 @@ It covers the whole staged file of that object type, not one object.
 Every zone, VNet and subnet write operation requires `lock-token` as well as the inputs in the table.
 A zone update merges the named fields into the staged zone, so omitted fields are kept, and only its `delete` input removes fields.
 `delete` names only allowed keys.
-The subnet handlers are checked for the same behaviour before their phase is built.
+A subnet update merges in the same way, as [Subnet handlers](#subnet-handlers) records.
 Deleting the `tag` of a VNet is a tag change under D5.
 
 ### VNet handlers
@@ -102,6 +102,74 @@ Read in `API/Vnets.pm`, `VnetPlugin.pm` and the simple and vlan zone plugins at 
 - The refusals in [Provider refusals](#provider-refusals) are raised inside the locked step before the configuration is written.
   Each parameter refusal is a `PVE::Exception` that `lock_sdn_domain` stringifies into `<prefix>: 400 Parameter verification failed.` and one line per field (pve-common `Exception.pm:98-123`), so it arrives as HTTP 500, and its status line alone matches nothing.
 - A VNet belongs to a zone that must be visible and of type `simple` or `vlan`, for the zone of the staged VNet and for the zone an update moves it to.
+
+### Subnet handlers
+
+Read in `API/Subnets.pm`, `SubnetPlugin.pm`, `Subnets.pm`, `Ipams.pm` and `Ipams/PVEPlugin.pm` at `1dd2e3c`, with pve-common at `defd246`:
+
+- Every handler checks `SDN.Allocate` on `/sdn/zones/<zone>/<vnet>` for the VNet in the path, outside the lock, so a 403 changes nothing (`API/Subnets.pm:47-56`, `209`, `278`, `350`).
+- Inside the lock each handler takes the zone from the staged VNet in the path (`API/Subnets.pm:222`, `286`, `363`).
+- A create builds the staged ID `<zone>-<network>-<mask>` from the exact CIDR text it was sent, by replacing its `/` with `-` (`API/Subnets.pm:224-225`).
+  The ID names the zone, not the VNet, so two VNets of one zone cannot hold the same network text.
+  Another spelling of the same network, such as `2001:DB8::/64` beside `2001:db8::/64`, or an overlapping network, gives another ID and so another subnet.
+  The tool admits a CIDR with an IPv4 mask from 8 to 32 or an IPv6 mask from 8 to 128, as pve-common does (`JSONSchema.pm:585-607`).
+  It takes the path ID of an update or delete only in the staged `<zone>-<network>-<mask>` form.
+  It derives the create ID the same way from the staged zone of the VNet, and checks that exact ID before and after the write, so equal or overlapping networks are never confused.
+- A create is refused only by an ID in the staged file (`API/Subnets.pm:230-232`).
+  A create may therefore reuse the ID of a subnet whose deletion is pending, even one that belonged to another VNet.
+  The pending view lists an entry under its staged VNet (`SDN.pm:174-175`), so the pending view of the sent VNet does not show the deleted entry.
+  The subnet then moves to the sent VNet at the next apply, and the create preview warns about it.
+  The post-write check reads the staged subnets of the sent VNet and compares the exact ID, its VNet and every field the plan sets, so a subnet that ends up in another VNet is never reported as a success.
+- An update merges the named fields into the staged subnet and removes only the `delete` keys (`API/Subnets.pm:295-302`).
+  `delete` may name any optional key, and the tool admits only `gateway`.
+  `vnet` is a required option that cannot be deleted, and the update always sets it to the VNet in the path (`API/Subnets.pm:275`, `293`).
+  Proxmox does not check that the subnet belonged to that VNet, so an update through another VNet would move the subnet, and a delete through another VNet would use that VNet's zone for IPAM.
+  The tool refuses both, because the subnet must be in the staged list of the VNet in the path, and that list holds only the subnets of that VNet (`API/Subnets.pm:111-116`).
+- The update checks the digest right after it finds the subnet (`API/Subnets.pm:289-291`), and the tool reads that digest from the staged list.
+- A delete does not check that the subnet exists (`API/Subnets.pm:356`), and the tool checks it in the staged list.
+- Every staged entry also carries `id`, `cidr`, `zone`, `network`, `mask` and `dhcp-range`, which Proxmox derives from the ID and the stored DHCP ranges (`Subnets.pm:19-38`, `API/Subnets.pm:26-35`).
+  The post-write check of a create compares these only when the plan sets them, because the exact ID already fixes them.
+
+Each handler runs its checks, its IPAM calls and the configuration write in this order:
+
+| Handler | Before the first IPAM call | IPAM calls | Last step |
+| --- | --- | --- | --- |
+| Create | Lock token, `already defined` (`API/Subnets.pm:230-232`), then in `on_update_hook` the VNet checks with the VLAN-aware refusal (`SubnetPlugin.pm:211-217`), the gateway check (`SubnetPlugin.pm:219-224`) and the DHCP ranges (`SubnetPlugin.pm:226`) | `add_subnet`, then `add_ip` of the gateway (`SubnetPlugin.pm:228-251`) | `write_config` (`API/Subnets.pm:239`) |
+| Update | Lock token, the missing subnet, the digest, the input checks and `delete`, then the same hook checks | `update_subnet`, then `del_ip` of a removed gateway, `add_ip` of a new one and `del_ip` of the old one (`SubnetPlugin.pm:228-260`) | `write_config` (`API/Subnets.pm:307`) |
+| Delete | Lock token, then `on_delete_hook`, which does nothing (`SubnetPlugin.pm:263-267`) | `del_subnet` (`API/Subnets.pm:366`) | `write_config` (`API/Subnets.pm:370`) |
+
+A zone without IPAM skips every IPAM call.
+A `del_ip` failure during an update is only warned about, so the update can succeed while IPAM keeps the old gateway (`SubnetPlugin.pm:241-245`, `255-258`).
+An IPv4 `/32` gateway may lie outside the subnet, and it is not registered in IPAM (`SubnetPlugin.pm:219-238`).
+
+### IPAM
+
+The built-in `pve` IPAM keeps its state in the cluster file `sdn/pve-ipam-state.json`, as zones that hold subnets keyed by the CIDR text, each with its addresses (`Ipams/PVEPlugin.pm:16`, `36-61`).
+That file is not part of the staged or running SDN configuration, so an IPAM change takes effect at once, is never pending, and is not undone by a rollback.
+Each IPAM call takes the file lock, reads the file and writes it once (`Ipams/PVEPlugin.pm:43-60`, `86-109`, `119-150`).
+A handler makes up to three IPAM calls and then writes the configuration, so a failure after the first call can leave IPAM changed while the configuration is not.
+For example, `add_subnet` creates the IPAM subnet, then `add_ip` dies with `IP '<ip>' already exist` (`Ipams/PVEPlugin.pm:130`), and the configuration is never written.
+`add_ip` also records the VNet MAC address and the gateway in the MAC cache, and a failure there is only warned about (`Subnets.pm:325-326`).
+`del_subnet` refuses a subnet that still holds an address other than the gateway (`Ipams/PVEPlugin.pm:100-101`), and drops the gateway with the subnet.
+`update_subnet` does nothing for the `pve` IPAM (`Ipams/PVEPlugin.pm:63-66`).
+
+The IPAM gate of D4 checks the parent chain from the staged data, at preview and again at confirmation, and binds every read of the chain into the confirmation:
+
+- The VNet in the path must be in the staged VNet list this account can see.
+- Its zone must be in the staged zone list this account can see, with type `simple` or `vlan`.
+- The `ipam` of the zone must be absent or name an IPAM of type `pve`, such as the default `pve` IPAM.
+  The tool reads it with `GET /cluster/sdn/ipams` and `type=pve`, so Proxmox returns no IPAM of another type, and no external IPAM credentials, to the tool.
+  This read serves only the gate and stays refused as a caller read.
+- A hidden VNet, zone or IPAM refuses with `NOT_FOUND_OR_HIDDEN`, and an IPAM of another type is filtered out by Proxmox and refuses in the same way.
+
+Every subnet preview says that IPAM changes at once, before the configuration write, is not pending, is not undone by a rollback, and can be left changed by a failure part way.
+
+### Subnet gateways and guests
+
+In a simple zone, each subnet gateway becomes an `address <gateway>/<mask>` line on the VNet bridge at the next apply (`Zones/SimplePlugin.pm:78-94`).
+Deleting a subnet or its gateway, or changing the gateway, removes that address, so guests on the VNet that route through it lose that gateway.
+The vlan zone plugin does not use subnets.
+The design has no guest gate for subnets, so the tool adds no refusal, and the update and delete previews warn about this effect.
 
 ### Guest references
 
@@ -189,7 +257,8 @@ Proxmox hides objects this account cannot audit, so the tool's checks cover only
 - The guest reference check for D5 reads the guests this account can see, which needs `VM.Audit` on `/vms/<vmid>` for QEMU and LXC guests alike.
   A hidden guest that uses the VNet is not found and may lose connectivity.
 
-The previews and confirmations of apply, VNet delete and VNet zone or tag change show this same text for every account.
+The previews of apply, VNet delete and VNet zone or tag change show this same text for every account.
+A confirmation repeats the bound reads but prints no warnings, so the text appears only in the preview.
 The owner accepts this risk.
 
 ### Permission refusals
@@ -220,7 +289,7 @@ A preview binds the profile, release, operation, target IDs, normalized inputs, 
 An apply preview also binds every node's dry-run output and empty network pending diff.
 The tool repeats every bound read immediately before transmission and refuses on any change.
 Deletes, rollback and apply require explicit destructive confirmation warnings.
-The apply, VNet delete and VNet zone or tag change previews and confirmations carry the [visibility limits](#visibility-limits) text.
+The apply, VNet delete and VNet zone or tag change previews carry the [visibility limits](#visibility-limits) text.
 The apply warning also states that an edit made after the final re-read and before the request would be applied too.
 A confirmation is consumed when the request is transmitted.
 
@@ -285,15 +354,21 @@ The tool matches only this exact shape with the prefix of the operation it sent,
 | Lock, invalid token | `SDN_LOCK_HELD` | Another session holds the lock and nothing changed. Wait for its holder or find out who it is. |
 | Lock, pending changes | `SDN_PENDING` | Changes are pending, possibly hidden from this account, and nothing changed. |
 | Release or later edit, invalid token | `SDN_LOCK_TOKEN_REJECTED` | The token does not hold the lock and nothing changed. |
-| Zone or VNet update, `detected modified configuration` (pve-common `Tools.pm:868-874`) | `SDN_CONFIGURATION_CHANGED` | The staged file changed after the preview and nothing changed. |
+| Zone, VNet or subnet update, `detected modified configuration` (pve-common `Tools.pm:868-874`) | `SDN_CONFIGURATION_CHANGED` | The staged file changed after the preview and nothing changed. |
 | Zone create, `sdn zone object ID '<id>' already defined` for the sent ID | `SDN_OBJECT_EXISTS` | The ID is taken, possibly by a zone this account cannot see, and nothing changed. |
 | Zone delete, `zone <id> is used by vnet <vnet>` for the sent ID (`Zones/Plugin.pm:143-152`) | `SDN_OBJECT_IN_USE` | A VNet, possibly hidden, uses the zone and nothing changed. |
 | VNet create, `sdn vnet object ID '<id>' already defined` for the sent ID | `SDN_OBJECT_EXISTS` | The ID is taken, possibly by a VNet this account cannot see, and nothing changed. |
 | VNet create or update, `tag <n> already exist in vnet <vnet>` | `SDN_TAG_IN_USE` | Another VNet of the zone, possibly hidden, uses the tag and nothing changed. |
 | VNet create or update, a tag on a simple zone, or a vlan zone tag that is missing or over 4096 | `SDN_TAG_REFUSED` | The tag does not fit the zone type and nothing changed. |
 | VNet delete, zone change or `vlanaware` while subnets exist | `SDN_SUBNETS_EXIST` | The VNet has subnets, possibly hidden, and nothing changed. |
+| Subnet create, `sdn subnet object ID '<id>' already defined` for the ID derived from the zone and the sent network | `SDN_OBJECT_EXISTS` | A subnet with this network text is in the zone, possibly in a hidden VNet, and nothing changed. |
+| Subnet create or update, `you can't add a subnet on a vlanaware vnet` | `SDN_VNET_VLANAWARE` | The VNet is VLAN-aware and nothing changed. |
+| Subnet create or update, `<ip> is not in subnet <cidr>` | `SDN_GATEWAY_REFUSED` | The gateway is outside the subnet and nothing changed. |
 
 The zone and VNet handlers raise every refusal after the first three inside the locked step before they write the configuration (`API/Zones.pm`, `API/Vnets.pm`).
+The subnet handlers raise theirs before their first IPAM call, and each counts only for the operations that can raise it, as the order in [Subnet handlers](#subnet-handlers) shows.
+A subnet delete has no such refusal besides the lock token, and `cannot delete subnet '<cidr>', not empty` is raised inside the IPAM call, so it stays uncertain.
+Every uncertain subnet outcome says that IPAM may already differ.
 pve-common is read at `defd246`, its head when the pve-manager pin was made.
 
 Every other HTTP 500, a timeout and a broken connection stay uncertain.
@@ -320,7 +395,7 @@ Each operation has independent valid and invalid cases:
 - Invalid at preview: pending changes at lock time, a visible guest referencing the VNet for a VNet delete or zone or tag change, a gate read that Proxmox denies, and stale bound reads.
 - Invalid at apply preview: a visible pending entry no journaled edit explains, an unexplained uncertain edit, a node with a staged network diff, a non-empty FRR diff, a missing node dry-run, an unknown VLAN zone bridge, and a pending view or dry-run over the frame limit.
 - A 403 on each operation, reported with the route's documented privilege and no retry.
-- The visibility limits text in every apply, VNet delete and zone or tag change preview and confirmation, identical for different accounts.
+- The visibility limits text in every apply, VNet delete and zone or tag change preview, identical for different accounts.
 - Lost-response cases for every row of the uncertainty table, each showing no retry.
 - Fake payloads come from the vendored schemas, and a new check must fail on a seeded mistake and pass on clean code.
 
@@ -346,5 +421,4 @@ Each phase is a separate reviewed pull request, and nothing is enabled before it
   Only the zone schema was compared.
 - The contents of `interfaces.d/sdn` that `simple` and `vlan` zones generate, and how a VLAN zone attaches to a non-VLAN-aware bridge.
   The zone plugins were not reviewed.
-- How the built-in `pve` IPAM stores data, and whether an IPAM change can fail partway.
 - Which objects a given account's views hide on a running system.

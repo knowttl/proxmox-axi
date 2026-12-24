@@ -704,6 +704,26 @@
       }
     },
     {
+      "command": "delete /cluster/sdn/vnets/{vnet}/subnets/{subnet}",
+      "operationId": "OP-DELETE-37425b3d46",
+      "method": "DELETE",
+      "path": "/cluster/sdn/vnets/{vnet}/subnets/{subnet}",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-subnet": "value",
+        "api-vnet": "value"
+      }
+    },
+    {
       "command": "delete /cluster/sdn/zones/{zone}",
       "operationId": "OP-DELETE-8dbb8e7f19",
       "method": "DELETE",
@@ -1310,6 +1330,28 @@
         "api-vlanaware": "value",
         "api-vnet": "value",
         "api-zone": "value"
+      }
+    },
+    {
+      "command": "create /cluster/sdn/vnets/{vnet}/subnets",
+      "operationId": "OP-POST-e6fbe88465",
+      "method": "POST",
+      "path": "/cluster/sdn/vnets/{vnet}/subnets",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-gateway": "value",
+        "api-subnet": "value",
+        "api-type": "value",
+        "api-vnet": "value"
       }
     },
     {
@@ -2913,6 +2955,28 @@
         "api-vlanaware": "value",
         "api-vnet": "value",
         "api-zone": "value"
+      }
+    },
+    {
+      "command": "set /cluster/sdn/vnets/{vnet}/subnets/{subnet}",
+      "operationId": "OP-PUT-e59219b642",
+      "method": "PUT",
+      "path": "/cluster/sdn/vnets/{vnet}/subnets/{subnet}",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-delete": "value",
+        "api-gateway": "value",
+        "api-subnet": "value",
+        "api-vnet": "value"
       }
     },
     {

@@ -10,7 +10,7 @@ import type { Readable } from 'node:stream'
 import test from 'node:test'
 
 type Row = Record<string, unknown>
-interface Guest { type: 'qemu' | 'lxc', node: string, vmid: number, template?: 1, rows: Row[], read?: 'forbidden' | 'broken' }
+interface Guest { type: 'qemu' | 'lxc', node: string, vmid: number, template?: 1, rows: Row[], read?: 'forbidden' | 'broken' | 'empty' | 'malformed' }
 const executable = new URL('../../bin/proxmox-axi.mjs', import.meta.url).pathname
 const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('PROXMOX_AXI_')))
 const id = (method: string, path: string) => `OP-${method}-${createHash('sha256').update(`${method} ${path}`).digest('hex').slice(0, 10)}`
@@ -29,7 +29,7 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
   // Running holds the applied VNets and config the staged ones, as in pve-network's running config and vnets.cfg.
   const fake = { version: '9.2.1', held: undefined as string | undefined, zones: new Map<string, Row>(), hiddenZones: new Set<string>(),
     running: new Map<string, Row>(), config: new Map<string, Row>(), hidden: new Set<string>(), subnets: new Set<string>(), guests: [] as Guest[],
-    mode: 'normal' as 'normal' | 'lost' | 'forbidden' | 'skew' | 'race' | 'empty-digest', reply: undefined as { message: string, json: boolean } | undefined }
+    mode: 'normal' as 'normal' | 'lost' | 'forbidden' | 'skew' | 'race' | 'empty-digest' | 'mac', reply: undefined as { message: string, json: boolean } | undefined }
   const minted: string[] = []
   const requests: { method: string, path: string, body: string }[] = []
   const digest = (map: Map<string, Row>) => createHash('sha1').update(JSON.stringify([...map.entries()].sort())).digest('hex')
@@ -50,6 +50,7 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
       if (entry.tag !== undefined) return parameter(verb, 'tag', 'vlan tag is not allowed on simple zone')
       entry.mac ??= 'bc:24:11:00:00:01'
     } else if (type === 'vlan') {
+      if (fake.mode === 'mac') entry.mac = 'bc:24:11:00:00:01'
       if (entry.tag === undefined) return parameter(verb, 'tag', 'missing vlan tag')
       if (Number(entry.tag) > 4096) return parameter(verb, 'tag', 'vlan tag max value is 4096')
       const other = [...fake.config.entries()].find(([key, row]) => key !== name && row.zone === entry.zone && row.tag === entry.tag)
@@ -116,6 +117,8 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
         if (!found) return send(404, {})
         if (found.read === 'forbidden') return send(403, { message: `Permission check failed (/vms/${found.vmid}, VM.Audit)` })
         if (found.read === 'broken') return send(595, { message: `no route to host ${found.node}` })
+        if (found.read === 'empty') return send(200, { data: [] })
+        if (found.read === 'malformed') return send(200, { data: { key: 'net0', value: canary } })
         return send(200, { data: found.rows })
       }
       if (route === '/cluster/sdn/zones') {
@@ -307,7 +310,9 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
 
   await t.test('a guest whose configuration cannot be read refuses the gate without naming it', async () => {
     for (const [type, read, code, pattern] of [['lxc', 'forbidden', 'PERMISSION_DENIED', /^Proxmox denied a LXC guest configuration read/],
-      ['qemu', 'broken', 'GUEST_READ_FAILED', /^A QEMU guest configuration could not be read/]] as const) {
+      ['qemu', 'broken', 'GUEST_READ_FAILED', /^A QEMU guest configuration could not be read/],
+      ['qemu', 'empty', 'INVALID_RESPONSE', /^A QEMU guest configuration read returned rows that are not a guest configuration/],
+      ['lxc', 'malformed', 'INVALID_RESPONSE', /^A LXC guest configuration read returned rows that are not a guest configuration/]] as const) {
       const ref = await reset(() => {
         fake.config.set('vneta', vnetIn('zonev'))
         fake.guests = [guest(type, 105, [], { read })]
@@ -317,6 +322,8 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
       assert.equal(errorCode(refused), code, JSON.stringify(refused.value))
       assert.match(message(refused), pattern)
       assert.match(message(refused), /never treated as free of references/)
+      assert.equal((refused.value.help as string[])[0], { forbidden: 'The vendored contract documents VM.Audit on /vms/{vmid}.', broken: 'Bring every node that hosts a visible guest online, then preview again.',
+        empty: 'Inspect the guest configurations privately before previewing again.', malformed: 'Inspect the guest configurations privately before previewing again.' }[read])
       for (const leak of ['105', 'node-b', 'no route']) assert.equal(JSON.stringify(refused.value).includes(leak), false, leak)
       assert.deepEqual(mutations(from), [])
     }
@@ -417,7 +424,7 @@ test('SDN VNet create, update and delete under the held lock with the guest refe
   await t.test('lost answers, similar or misplaced provider text and a skewed result stay uncertain without a retry', async () => {
     const reply = (text: string, json = true) => () => { fake.reply = { message: text, json } }
     for (const [setup, verb] of [
-      [() => { fake.mode = 'lost' }, 'set'], [() => { fake.mode = 'skew' }, 'set'],
+      [() => { fake.mode = 'lost' }, 'set'], [() => { fake.mode = 'skew' }, 'set'], [() => { fake.mode = 'mac' }, 'create'],
       [reply(parameter('update', 'zone', "can't change zone if subnets exist"), false), 'set'],
       [reply(parameter('update', 'vnet', "Can't delete vnet if subnets exists")), 'set'],
       [reply(parameter('delete', 'zone', "can't change zone if subnets exist")), 'delete'],

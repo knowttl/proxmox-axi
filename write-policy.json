@@ -24135,9 +24135,11 @@
             "stored": {
               "type": "vnet"
             },
-            "generated": [
-              "mac"
-            ],
+            "generated": {
+              "mac": [
+                "simple"
+              ]
+            },
             "parent": {
               "collection": "/cluster/sdn/zones",
               "input": "zone",
@@ -24287,9 +24289,11 @@
             "stored": {
               "type": "vnet"
             },
-            "generated": [
-              "mac"
-            ],
+            "generated": {
+              "mac": [
+                "simple"
+              ]
+            },
             "parent": {
               "collection": "/cluster/sdn/zones",
               "input": "zone",
@@ -24402,9 +24406,11 @@
             "stored": {
               "type": "vnet"
             },
-            "generated": [
-              "mac"
-            ],
+            "generated": {
+              "mac": [
+                "simple"
+              ]
+            },
             "parent": {
               "collection": "/cluster/sdn/zones",
               "input": "zone",
@@ -24610,16 +24616,346 @@
       "method": "POST",
       "path": "/cluster/sdn/vnets/{vnet}/subnets",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/901"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/901",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "create sdn subnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets/{vnet}/subnets",
+            "id": "subnet",
+            "types": {
+              "subnet": {
+                "inputs": [
+                  "vnet",
+                  "gateway"
+                ],
+                "required": [
+                  "vnet"
+                ]
+              }
+            },
+            "stored": {
+              "type": "subnet"
+            },
+            "generated": {
+              "id": [
+                "vnet"
+              ],
+              "cidr": [
+                "vnet"
+              ],
+              "zone": [
+                "vnet"
+              ],
+              "network": [
+                "vnet"
+              ],
+              "mask": [
+                "vnet"
+              ],
+              "dhcp-range": [
+                "vnet"
+              ]
+            },
+            "parent": {
+              "collection": "/cluster/sdn/vnets",
+              "input": "vnet",
+              "types": [
+                "vnet"
+              ],
+              "parent": {
+                "collection": "/cluster/sdn/zones",
+                "input": "zone",
+                "types": [
+                  "simple",
+                  "vlan"
+                ],
+                "parent": {
+                  "collection": "/cluster/sdn/ipams",
+                  "input": "ipam",
+                  "types": [
+                    "pve"
+                  ],
+                  "query": {
+                    "type": "pve"
+                  }
+                }
+              }
+            },
+            "createId": {
+              "parentField": "zone"
+            },
+            "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.",
+            "refusals": [
+              "subnet-exists",
+              "subnet-on-vlanaware",
+              "gateway-outside-subnet"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "subnet",
+          "lock-token",
+          "type",
+          "gateway"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "subnet",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "fixedInputs": {
+          "type": "subnet"
+        },
+        "inputFormats": {
+          "subnet": "pve-sdn-subnet-cidr",
+          "gateway": "pve-sdn-gateway"
+        },
+        "inputPatterns": {
+          "vnet": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "IPAM IS IMMEDIATE: in a zone with the pve IPAM, Proxmox adds the subnet and its gateway to IPAM at once, before it writes the staged configuration. This IPAM change is not pending, an SDN rollback does not undo it, and a failure part way can leave IPAM changed."
+          },
+          {
+            "message": "HIDDEN SUBNET: the subnet ID is the zone and the exact network text, so another spelling of the same network or an overlapping network is a separate subnet. A subnet with this ID in another VNet of the zone, possibly one this account cannot see, makes Proxmox refuse the create and nothing changes. One that is pending deletion is replaced by this subnet at the next apply."
+          }
+        ],
+        "reason": "Confirmed create of an SDN subnet in a simple or vlan zone with no IPAM or the pve IPAM, under the held SDN lock, with the token as a SecretRef. SNAT, DHCP ranges, the DHCP DNS server and the DNS zone prefix are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain, and IPAM may already have changed. Keep the token, read the pending subnet view of the VNet privately, and never retry automatically."
+        },
+        "privileges": {
+          "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+          "user": "all"
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Subnets.pm create with lock_sdn_config, SubnetPlugin.pm on_update_hook, Subnets.pm and the pve IPAM plugin."
+      },
+      "inputs": [
+        {
+          "name": "dhcp-dns-server",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dhcp-range",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dnszoneprefix",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "gateway",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "snat",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "subnet",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "type",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "vnet",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-DELETE-37425b3d46",
       "method": "DELETE",
       "path": "/cluster/sdn/vnets/{vnet}/subnets/{subnet}",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/902"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/902",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "delete sdn subnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets/{vnet}/subnets",
+            "id": "subnet",
+            "types": {
+              "subnet": {
+                "inputs": [
+                  "vnet",
+                  "gateway"
+                ],
+                "required": [
+                  "vnet"
+                ]
+              }
+            },
+            "stored": {
+              "type": "subnet"
+            },
+            "generated": {
+              "id": [
+                "vnet"
+              ],
+              "cidr": [
+                "vnet"
+              ],
+              "zone": [
+                "vnet"
+              ],
+              "network": [
+                "vnet"
+              ],
+              "mask": [
+                "vnet"
+              ],
+              "dhcp-range": [
+                "vnet"
+              ]
+            },
+            "parent": {
+              "collection": "/cluster/sdn/vnets",
+              "input": "vnet",
+              "types": [
+                "vnet"
+              ],
+              "parent": {
+                "collection": "/cluster/sdn/zones",
+                "input": "zone",
+                "types": [
+                  "simple",
+                  "vlan"
+                ],
+                "parent": {
+                  "collection": "/cluster/sdn/ipams",
+                  "input": "ipam",
+                  "types": [
+                    "pve"
+                  ],
+                  "query": {
+                    "type": "pve"
+                  }
+                }
+              }
+            },
+            "createId": {
+              "parentField": "zone"
+            },
+            "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.",
+            "refusals": []
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "subnet",
+          "lock-token"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "subnet",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputFormats": {
+          "subnet": "pve-sdn-subnet-staged-id"
+        },
+        "inputPatterns": {
+          "vnet": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "IPAM IS IMMEDIATE: in a zone with the pve IPAM, Proxmox removes the subnet from IPAM at once, before it writes the staged configuration. This IPAM change is not pending, an SDN rollback does not undo it, and a failure part way can leave IPAM changed."
+          },
+          {
+            "message": "SUBNET DELETION: explicitly confirm the selected subnet. In a simple zone its gateway is an address on the VNet bridge, so guests on the VNet that route through it lose that gateway at the next apply."
+          }
+        ],
+        "reason": "Confirmed delete of an SDN subnet in a simple or vlan zone with no IPAM or the pve IPAM, under the held SDN lock, with the token as a SecretRef. SNAT, DHCP ranges, the DHCP DNS server and the DNS zone prefix are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain, and IPAM may already have changed. Keep the token, read the pending subnet view of the VNet privately, and never retry automatically."
+        },
+        "privileges": {
+          "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+          "user": "all"
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Subnets.pm delete with lock_sdn_config, SubnetPlugin.pm on_update_hook, Subnets.pm and the pve IPAM plugin."
+      },
+      "inputs": [
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "subnet",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "vnet",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-GET-899a1aec0a",
@@ -24634,8 +24970,196 @@
       "method": "PUT",
       "path": "/cluster/sdn/vnets/{vnet}/subnets/{subnet}",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/904"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/904",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "update sdn subnet object failed",
+          "object": {
+            "collection": "/cluster/sdn/vnets/{vnet}/subnets",
+            "id": "subnet",
+            "types": {
+              "subnet": {
+                "inputs": [
+                  "vnet",
+                  "gateway"
+                ],
+                "required": [
+                  "vnet"
+                ]
+              }
+            },
+            "stored": {
+              "type": "subnet"
+            },
+            "generated": {
+              "id": [
+                "vnet"
+              ],
+              "cidr": [
+                "vnet"
+              ],
+              "zone": [
+                "vnet"
+              ],
+              "network": [
+                "vnet"
+              ],
+              "mask": [
+                "vnet"
+              ],
+              "dhcp-range": [
+                "vnet"
+              ]
+            },
+            "parent": {
+              "collection": "/cluster/sdn/vnets",
+              "input": "vnet",
+              "types": [
+                "vnet"
+              ],
+              "parent": {
+                "collection": "/cluster/sdn/zones",
+                "input": "zone",
+                "types": [
+                  "simple",
+                  "vlan"
+                ],
+                "parent": {
+                  "collection": "/cluster/sdn/ipams",
+                  "input": "ipam",
+                  "types": [
+                    "pve"
+                  ],
+                  "query": {
+                    "type": "pve"
+                  }
+                }
+              }
+            },
+            "createId": {
+              "parentField": "zone"
+            },
+            "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.",
+            "refusals": [
+              "modified-configuration",
+              "subnet-on-vlanaware",
+              "gateway-outside-subnet"
+            ]
+          }
+        },
+        "allowedInputs": [
+          "vnet",
+          "subnet",
+          "lock-token",
+          "gateway",
+          "delete"
+        ],
+        "requiredInputs": [
+          "vnet",
+          "subnet",
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "inputFormats": {
+          "subnet": "pve-sdn-subnet-staged-id",
+          "gateway": "pve-sdn-gateway"
+        },
+        "inputPatterns": {
+          "vnet": "^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])",
+          "delete": "^gateway$(?![\\s\\S])"
+        },
+        "confirmationWarnings": [
+          {
+            "message": "STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock."
+          },
+          {
+            "message": "IPAM IS IMMEDIATE: in a zone with the pve IPAM, Proxmox adds a new gateway to IPAM and removes the old one at once, before it writes the staged configuration. This IPAM change is not pending, an SDN rollback does not undo it, and a failure part way can leave IPAM changed."
+          },
+          {
+            "message": "GATEWAY CHANGE: in a simple zone the gateway is an address on the VNet bridge, so deleting or changing it removes the old address at the next apply, and guests on the VNet that route through it lose that gateway."
+          }
+        ],
+        "reason": "Confirmed update of an SDN subnet in a simple or vlan zone with no IPAM or the pve IPAM, under the held SDN lock, with the token as a SecretRef and the staged file digest read by the tool. SNAT, DHCP ranges, the DHCP DNS server and the DNS zone prefix are refused.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost edit response is uncertain, and IPAM may already have changed. Keep the token, read the pending subnet view of the VNet privately, and never retry automatically."
+        },
+        "privileges": {
+          "description": "Require 'SDN.Allocate' permission on '/sdn/zones/<zone>/<vnet>'",
+          "user": "all"
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN/Subnets.pm update with lock_sdn_config, SubnetPlugin.pm on_update_hook, Subnets.pm and the pve IPAM plugin."
+      },
+      "inputs": [
+        {
+          "name": "delete",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "dhcp-dns-server",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dhcp-range",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "digest",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "dnszoneprefix",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "gateway",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "snat",
+          "admitted": false,
+          "sensitive": false
+        },
+        {
+          "name": "subnet",
+          "admitted": true,
+          "sensitive": false
+        },
+        {
+          "name": "vnet",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-POST-a83dc227fc",
