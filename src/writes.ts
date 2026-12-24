@@ -3,11 +3,11 @@ import { buildPath, findContract, listContracts, selectContract, validateOperati
 import type { Credentials } from './credentials.js'
 import { executeRequest, readVersion } from './transport.js'
 import { readPrivateFile } from './private-file.js'
-import { Failure } from './errors.js'
+import { Failure, httpFailure } from './errors.js'
 import { Journal, publicChildren, reconciliationValue, type JournalRecord } from './journal.js'
 import { resultBinding } from './private-results.js'
 import { prepareRules, verifyRules } from './firewall-rules.js'
-import { documentedPrivilege, lockSession, prepareSdn, sdnRefusal, verifySdn } from './sdn.js'
+import { documentedPrivilege, lockSession, prepareSdn, sdnRefusal, verifySdn, type SdnPlan } from './sdn.js'
 
 interface Invocation {
   contract: Contract
@@ -155,45 +155,53 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     call.wire = buildPath(call.contract, call.values)
     call.revisions.push({ orderedRules: rules.before, ...(rules.referencedGroup ? { referencedGroup: rules.referencedGroup } : {}) })
   }
-  const sdn = await prepareSdn(credentials, call.contract, call.values, journal)
-  if (sdn) {
-    call.wire = buildPath(call.contract, call.values)
-    call.revisions.push(sdn.binding)
-  }
-  const fingerprint = binding()
-  if (options.preview) {
-    if (options.confirmation) throw new Failure('INVALID_INPUT', 'Preview cannot consume confirmation.', 'Choose preview or execution.', 2)
-    const id = journal.newId()
-    const record: JournalRecord = { version: 1, id, fingerprint, owner: journalOwner(journal, credentials), origin: credentials.origin, identity: credentials.tokenId,
-      operation: call.contract.id, path: call.contract.path, target: call.wire.split('?')[0]!, ...(typeof values.node === 'string' ? { node: values.node } : {}),
-      status: 'preview', ...(sdn?.session ? { session: sdn.session } : {}), ...(sdn?.edit ? { sdnEdit: sdn.edit } : {}), ...(sdn?.nodes ? { nodes: sdn.nodes } : {}), created: Date.now(), updated: Date.now(), reconciliation: call.contract.policy.reconciliation!,
-      children: childRecords(call, journal) }
-    const check = reconciliationCheck(call, journal)
-    if (check) record.check = check
-    await journal.save(record)
-    const warnings = confirmationWarnings(call)
-    if (rules) {
-      await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint),
-        { before: rules.before, after: rules.after, nonAtomicCreate: call.contract.method === 'POST', ...(rules.referencedGroup ? { referencedGroup: rules.referencedGroup } : {}) })
-      if (rules.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: rules.warnings })
+  // Confirmed SDN writes of one session check the session one at a time until the intent is saved, so a second shell sees the first one's intent.
+  const sdnBinding = call.contract.policy.stateBinding
+  const releaseSession = !options.preview && sdnBinding?.kind === 'sdn' && sdnBinding.lockToken === 'require' ?
+    await journal.holdSession(lockSession(journal, credentials.origin, String(call.values['lock-token']))) : undefined
+  let sdn: SdnPlan | undefined, fingerprint: string, id: string
+  try {
+    sdn = await prepareSdn(credentials, call.contract, call.values, journal)
+    if (sdn) {
+      call.wire = buildPath(call.contract, call.values)
+      call.revisions.push(sdn.binding)
     }
-    const sdnPlan = sdn?.plan ?? sdn?.discard
-    const frames = sdn?.frames ?? (sdnPlan ? [sdnPlan] : [])
-    if (frames.length) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), ...frames)
-    if (sdn?.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: sdn.warnings })
-    return { status: 'preview', id, operation: record.operation, confirmation: `${id}.${fingerprint}`,
-      expiresInSeconds: 300, reconciliation: record.reconciliation, children: publicChildren(record.children),
-      ...(rules || frames.length ? { privatePlan: true } : {}), ...(frames.length ? { visibility: 'unknown' } : {}), ...(sdn?.records ? { session: sdn.records } : {}),
-      ...(sdn?.summary ? { apply: sdn.summary } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
-  }
-  const [id, approval, extra] = (options.confirmation ?? '').split('.')
-  if (!id || !approval || extra) throw new Failure('CONFIRMATION_REQUIRED', 'Execution requires an exact preview confirmation.', 'Run the same command with --preview first.')
-  const record = await journal.read(id)
-  if (record.owner !== journalOwner(journal, credentials)) throw new Failure('CONFIRMATION_MISMATCH', 'Confirmation belongs to another actor or credential revision.', 'Create a preview with the current identity.')
-  if (record.status !== 'preview') throw new Failure('CONFIRMATION_USED', 'Confirmation has already been consumed.', 'Inspect the retained journal; never replay an uncertain request.')
-  if (record.fingerprint !== fingerprint || approval !== fingerprint || Date.now() - record.created > 300_000) throw new Failure('CONFIRMATION_MISMATCH', 'Confirmation is stale or bound to a different request or secret revision.', 'Create and approve a new preview.')
-  await journal.claim(id)
-  await journal.update(id, current => { current.status = 'intent' })
+    fingerprint = binding()
+    if (options.preview) {
+      if (options.confirmation) throw new Failure('INVALID_INPUT', 'Preview cannot consume confirmation.', 'Choose preview or execution.', 2)
+      const id = journal.newId()
+      const record: JournalRecord = { version: 1, id, fingerprint, owner: journalOwner(journal, credentials), origin: credentials.origin, identity: credentials.tokenId,
+        operation: call.contract.id, path: call.contract.path, target: call.wire.split('?')[0]!, ...(typeof values.node === 'string' ? { node: values.node } : {}),
+        status: 'preview', ...(sdn?.session ? { session: sdn.session } : {}), ...(sdn?.edit ? { sdnEdit: sdn.edit } : {}), ...(sdn?.nodes ? { nodes: sdn.nodes } : {}), created: Date.now(), updated: Date.now(), reconciliation: call.contract.policy.reconciliation!,
+        children: childRecords(call, journal) }
+      const check = reconciliationCheck(call, journal)
+      if (check) record.check = check
+      await journal.save(record)
+      const warnings = confirmationWarnings(call)
+      if (rules) {
+        await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint),
+          { before: rules.before, after: rules.after, nonAtomicCreate: call.contract.method === 'POST', ...(rules.referencedGroup ? { referencedGroup: rules.referencedGroup } : {}) })
+        if (rules.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: rules.warnings })
+      }
+      const sdnPlan = sdn?.plan ?? sdn?.discard
+      const frames = sdn?.frames ?? (sdnPlan ? [sdnPlan] : [])
+      if (frames.length) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), ...frames)
+      if (sdn?.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: sdn.warnings })
+      return { status: 'preview', id, operation: record.operation, confirmation: `${id}.${fingerprint}`,
+        expiresInSeconds: 300, reconciliation: record.reconciliation, children: publicChildren(record.children),
+        ...(rules || frames.length ? { privatePlan: true } : {}), ...(frames.length ? { visibility: 'unknown' } : {}), ...(sdn?.records ? { session: sdn.records } : {}),
+        ...(sdn?.summary ? { apply: sdn.summary } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
+    }
+    const [confirmed, approval, extra] = (options.confirmation ?? '').split('.')
+    if (!confirmed || !approval || extra) throw new Failure('CONFIRMATION_REQUIRED', 'Execution requires an exact preview confirmation.', 'Run the same command with --preview first.')
+    id = confirmed
+    const record = await journal.read(id)
+    if (record.owner !== journalOwner(journal, credentials)) throw new Failure('CONFIRMATION_MISMATCH', 'Confirmation belongs to another actor or credential revision.', 'Create a preview with the current identity.')
+    if (record.status !== 'preview') throw new Failure('CONFIRMATION_USED', 'Confirmation has already been consumed.', 'Inspect the retained journal; never replay an uncertain request.')
+    if (record.fingerprint !== fingerprint || approval !== fingerprint || Date.now() - record.created > 300_000) throw new Failure('CONFIRMATION_MISMATCH', 'Confirmation is stale or bound to a different request or secret revision.', 'Create and approve a new preview.')
+    await journal.claim(id)
+    await journal.update(id, current => { current.status = 'intent' })
+  } finally { await releaseSession?.() }
   const saveOutcome = async (outcome: Outcome) => {
     try {
       return await journal.update(id, current => {
@@ -202,6 +210,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
         if (outcome.upid) { current.upid = outcome.upid; current.node ??= outcome.upid.split(':')[1]! }
         if (outcome.session) current.session = outcome.session
         if (outcome.refusal) current.refusal = outcome.refusal
+        if (outcome.postWriteCheck) current.postWriteCheck = outcome.postWriteCheck
         mergeOutcomes(current.children, outcome.children)
       })
     }
@@ -234,19 +243,22 @@ export async function writeOperation(credentials: Credentials, initial: Contract
       await saveOutcome({ status: 'failed', refusal: refusal.code, children: call.children.map(notSent) })
       throw refusal
     }
-    if (error instanceof Failure && [400, 401, 403].includes(error.httpStatus ?? 0)) {
+    const sdnWrite = call.contract.policy.stateBinding?.kind === 'sdn'
+    // Only Proxmox's own JSON answer proves that Proxmox refused an SDN write, and any other answer gives no hint from its body.
+    const foreign = sdnWrite && error instanceof Failure && error.httpStatus !== undefined && !error.vendorAnswer
+    if (error instanceof Failure && [400, 401, 403].includes(error.httpStatus ?? 0) && !foreign) {
       await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
-      if (call.contract.policy.stateBinding?.kind !== 'sdn') throw error
+      if (!sdnWrite) throw error
       // Proxmox checks authentication, parameters and the route permission before the SDN handler runs.
       const privilege = error.httpStatus === 403 ? documentedPrivilege(call.contract) : undefined
-      // Only a Proxmox answer proves that Proxmox refused it, so a proxy page names the status alone.
-      const refused = error.vendorAnswer ? 'Proxmox refused the request before the handler ran, so nothing was changed.' : `The request was refused with HTTP ${error.httpStatus}.`
-      throw new Failure(error.code, `${error.message} ${refused}${privilege ? ` The vendored contract documents ${privilege}.` : ''}`,
+      throw new Failure(error.code, `${error.message} Proxmox refused the request before the handler ran, so nothing was changed.${privilege ? ` The vendored contract documents ${privilege}.` : ''}`,
         error.next, error.exitCode, error.httpStatus)
     }
-    await saveOutcome({ status: 'uncertain', ...(upid ? { upid } : {}) })
+    // A UPID proves an SDN commit, so it is kept with the uncertain outcome of the failed check after it.
+    await saveOutcome({ status: 'uncertain', ...(upid && sdnWrite ? { upid, postWriteCheck: 'failed' as const } : {}) })
+    const reported = foreign ? httpFailure(error.httpStatus!, 'Request').message : error instanceof Failure ? error.message : ''
     throw new Failure(error instanceof Failure && error.code === 'DELIVERY_UNCERTAIN' ? 'DELIVERY_UNCERTAIN' : 'WRITE_UNCERTAIN',
-      `Write or private delivery outcome is uncertain; journal ${id}.${error instanceof Failure ? ` ${error.code}: ${credentials.results.redact(error.message)}` : ''}${uncertainNote(call.contract)}`,
+      `Write or private delivery outcome is uncertain; journal ${id}.${error instanceof Failure ? ` ${error.code}: ${credentials.results.redact(reported)}` : ''}${uncertainNote(call.contract)}`,
       `Run proxmox-axi journal reconcile ${id}; do not repeat the mutation.${!(error instanceof Failure) ? '' : error.code === 'OUTPUT_LIMIT' ?
         ' The request was sent but its private result was discarded. Inspect the target privately instead of repeating the write.' : ` ${credentials.results.redact(error.next)}`}`)
   }
@@ -303,7 +315,7 @@ function childRecords(call: Invocation, journal: Journal): NonNullable<JournalRe
   })
 }
 
-interface Outcome { status: JournalRecord['status'], upid?: string, session?: string, refusal?: string, children?: ChildOutcome[] }
+interface Outcome { status: JournalRecord['status'], upid?: string, session?: string, refusal?: string, postWriteCheck?: 'failed', children?: ChildOutcome[] }
 type ChildOutcome = Omit<Outcome, 'status'> & { status: Outcome['status'] | 'not-sent' }
 
 function notSent(call: Invocation): ChildOutcome {

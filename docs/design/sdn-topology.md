@@ -96,7 +96,7 @@ The result says that the lock is still held and names the release command, and t
 
 Read in `API/SDN.pm` and `SDN.pm` at `1dd2e3c` and `Network.pm` at `700a5e0`:
 
-- Proxmox checks `SDN.Allocate` on `/sdn` before the handler runs, so a 400, 401 or 403 changes nothing.
+- Proxmox checks `SDN.Allocate` on `/sdn` before the handler runs, so a 400, 401 or 403 that is Proxmox's own JSON answer changes nothing.
 - Inside the lock the only refusal is `invalid lock token provided!`, raised before the commit (`SDN.pm:292-311`).
   The commit then compiles and writes the running configuration and removes WireGuard private keys (`API/SDN.pm:321-335`), so every error after the token check is uncertain.
 - The handler returns the UPID of a `reloadnetworkall` task only after the commit (`API/SDN.pm:353`).
@@ -105,7 +105,12 @@ Read in `API/SDN.pm` and `SDN.pm` at `1dd2e3c` and `Network.pm` at `700a5e0`:
 
 The preview and the confirmation each read and bind, in this order, the session records, the nine pending views, the staged zones and every staged collection an edit touched, the cluster status, and for each node its dry-run and its network observation with the bridges of its VLAN zones.
 The confirmation repeats every read right before the one request and refuses on any change.
-Rows of a view, of a staged collection and of the cluster status are compared as sets.
+Rows of a view, of a staged collection and of the cluster status are sorted by their canonical JSON before they are compared, so their order does not matter, but a repeated row counts each time it appears.
+The staged collections are bound in the order of their key, and the nodes in the order of their name, so neither the row order of the cluster status nor the order of the edits changes the binding.
+Session records sort by creation time and then by ID.
+A confirmation holds one exclusive journal lock per lock session from its first read of the session until its intent is saved, and releases it before the request.
+A second confirmation of the same session from another shell that shares the journal waits for it, then sees the first one's intent and is refused.
+A crashed holder's lock is removed the same way as a record lock, by checking that its process still runs.
 The private plan is one frame for the session, one per pending view and one per node, and every frame is checked against the 65,536-byte limit before the first is written.
 The public preview gives counts per pending kind and per node: lines added and removed in the SDN interfaces diff, interfaces with a changed stanza, VLAN zone bridges checked and bridges that carry the node address.
 The result names the apply task, says that a successful task does not prove any reload, names the per-node reads and the release command, and records the cluster nodes for following the task.
@@ -323,8 +328,9 @@ The owner accepts this risk.
 
 A 403 from Proxmox ends the operation as a failure without a retry.
 A 400 or 401 does the same, because Proxmox checks authentication, parameters and the route permission before the handler runs.
-For each of the three, when the answer is complete JSON in the Proxmox shape, the error says that nothing was changed.
-A page from a reverse proxy, such as an HTML 403, only says that the request was refused with that status, because it does not show that Proxmox refused it.
+For each of the three, only when the answer is complete JSON in the Proxmox shape is it a failure, and the error says that nothing was changed.
+Any other answer with such a status, such as an HTML 403 from a reverse proxy, plain text, an empty body or JSON with keys Proxmox does not send, does not show that Proxmox refused it.
+It is uncertain like a lost answer, takes no hint from its body, and keeps apply refused in the session until a rollback succeeds or the lock is taken again.
 The error names the privilege and path that the vendored contract documents for that route, for example `SDN.Allocate` on `/sdn` for apply.
 When a gate needs a read that Proxmox denies, such as a node dry-run, a node network read or a guest config read, the preview is refused and names that read and the privilege it needs.
 A denied read is never treated as empty.
@@ -341,6 +347,7 @@ For each node, the apply preview reports privately:
   Anything that cannot be established is `unknown`, and VLAN zone apply is then refused.
   An unknown bridge never refuses a zone edit, only the apply.
   A zone with `nodes` is generated only on those nodes (`Zones.pm:143`), so its bridge is checked only there.
+  The list is split as pve-common `split_list` splits every node list, on commas, semicolons and whitespace.
   A missing bridge does not fail the reload: the zone plugin dies, the error is only warned and that VNet is skipped on the node (`Zones.pm:151-168`, `Zones/Plugin.pm:376-380`), so a known missing bridge refuses the apply too.
   The VLAN plugin decides with the running kernel bridges in `/sys/class/net`, not the interfaces file that the observation reads (`Zones/VlanPlugin.pm:69-73`), so the dry-run diff, computed on the node, is the authority for what each node gets.
   A bridge that carries the node address is allowed, because the plugin adds VLAN interfaces on the bridge or its ports, and the preview names it as a management risk.
@@ -384,7 +391,7 @@ These follow from `src/writes.ts`, `src/private-results.ts` and `src/journal.ts`
   A cluster whose single view exceeds the limit cannot be previewed or applied by this tool.
 
 Proxmox lists some collections in hash order, fabrics for example, so two equal answers can come in a different order.
-A bound pending view therefore compares its rows as a set, sorted by their canonical JSON.
+A bound pending view therefore sorts its rows by their canonical JSON before they are compared, so a repeated row still counts each time.
 The content of each row keeps its order, because route-map and prefix-list entries have a meaning in their order.
 
 ## Protected output
@@ -453,7 +460,7 @@ When no lock is held, `lock_sdn_config` accepts any token, so a successful relea
 | Subnet create, update or delete | Uncertain, and IPAM may already differ, because each IPAM change happens before the configuration write (`API/Subnets.pm:236-239`, `304-307`, `366-370`). |
 | Rollback | Uncertain, because the rollback writes seven files in turn and may stop part way. The caller reads the pending views again and never repeats the rollback automatically. The lock is still held either way. |
 | Apply | Uncertain, whether or not a UPID arrived. The commit may have happened while node reloads are unknown. The caller checks the pending views, the apply task and each node's reload task and dry-run. The lock is still held either way. A UPID kept with the uncertain record proves the commit. |
-| Apply task | A UPID proves the commit, not any reload. `task wait` or `journal reconcile` with the journal ID follows the task, then reads the earliest `srvreload` task of the same user on every node since the apply started. All of them OK is a success, some still running is running, and anything else is a partly applied, uncertain result that names each node. A failed apply task is uncertain too, because it failed after the commit. |
+| Apply task | A UPID proves the commit, not any reload. `task wait` or `journal reconcile` with the journal ID follows the task, then reads every `srvreload` task of the same user on every node since the apply started, up to 200 rows, so the default page of 50 cannot drop one, and a full page leaves the node unreadable. A node with any failed one has failed, a node with any running one is running, and a node whose tasks all ended OK has reloaded. `task wait` keeps reading, up to its limit, while a reload runs. All nodes reloaded is a success, some still running is running, and anything else is a partly applied, uncertain result that names each node. Each node lists its tasks from the start time of the apply task, so a node whose clock is behind can hide its reload. The status and the node observation are saved once, after the reloads are known. A failed apply task is uncertain too, because it failed after the commit, and an apply whose check after the commit failed stays uncertain whatever the task and the reloads show. |
 
 ## Offline verification
 
@@ -496,4 +503,4 @@ Each phase is a separate reviewed pull request, and nothing is enabled before it
   The parts of the zone plugins cited above were reviewed, the rest was not.
 - Which objects a given account's views hide on a running system.
 - Whether the generated FRR configuration is empty for a cluster with only `simple` and `vlan` zones, because it comes from the Rust `PVE::RS::SDN` code, which was not read.
-- Whether a node's earliest `srvreload` task of the same user since the apply is always the one the apply started.
+- Whether every `srvreload` task of the same user on a node since the apply came from the apply, and whether each node's clock agrees with the clock of the node that ran the apply task.

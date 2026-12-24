@@ -29653,7 +29653,7 @@
                 "message": "SDN APPLY: commits ALL pending SDN configuration in the cluster, of every user and session, including changes this account cannot see, then runs ifreload -a on every cluster node."
               },
               {
-                "message": "MANAGEMENT RISK: a reload that breaks the bridge or interface carrying a node's address can cut that node off. The private plan lists the interfaces in each node's SDN diff and the VLAN zone bridges that carry the node address."
+                "message": "MANAGEMENT RISK: a reload that breaks the bridge or interface carrying a node's address can cut that node off. The private plan lists the interfaces in each node's SDN diff and the VLAN zone bridges that carry the node address. If a node loses management access, reach it through its out-of-band console and restore its network there. The lock is still held, so roll back under the lock to clear the session, edit the SDN configuration back and apply again."
               },
               {
                 "message": "NO PER-NODE RESULT: Proxmox starts one reload per node in a background task, does not monitor them and only warns when one fails, so a successful task does not prove that any node reloaded."

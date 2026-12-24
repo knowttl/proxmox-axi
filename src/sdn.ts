@@ -5,6 +5,7 @@ import { Failure, type LockRefusal } from './errors.js'
 import { guestReferences, type GuestReferences } from './guest-references.js'
 import type { Journal, JournalRecord, SdnEditRecord } from './journal.js'
 import { observeNodeNetwork, type NodeNetworkAnswers } from './network-observation.js'
+import { nodeList } from './property-format.js'
 import { executeRead } from './transport.js'
 
 export interface SdnPlan {
@@ -243,7 +244,7 @@ async function checkParents(credentials: Credentials, release: string, parent: S
 
 // Proxmox stores a list as sorted unique names, and returns a boolean as 0 or 1.
 function normal(object: SdnObject, name: string, value: unknown): string {
-  return object.lists?.includes(name) ? [...new Set(String(value).split(','))].sort().join(',') :
+  return object.lists?.includes(name) ? [...new Set(nodeList(String(value)))].sort().join(',') :
     typeof value === 'boolean' ? String(Number(value)) : typeof value === 'object' ? canonicalJson(value) : String(value)
 }
 
@@ -379,10 +380,11 @@ function keyOf(edit: Pick<SdnEditRecord, 'collection' | 'scope' | 'target'>): st
 const online = (value: unknown) => value === true || value === 1
 
 // Proxmox reloads every node of the corosync node list, which the cluster status lists with its online state and counts in the cluster entry.
+// The nodes are checked and bound in name order, so the row order of the cluster status does not matter.
 async function clusterNodes(credentials: Credentials, release: string): Promise<{ status: Entry[], nodes: string[] }> {
   const status = entries(await readView(credentials, '/cluster/status', {}, release))
   const cluster = status.filter(row => row.type === 'cluster'), members = status.filter(row => row.type === 'node')
-  const nodes = members.map(row => String(row.name))
+  const nodes = members.map(row => String(row.name)).sort()
   if (!nodes.length || new Set(nodes).size !== nodes.length || cluster.length > 1 ||
     (cluster.length ? cluster[0]!.nodes !== nodes.length : nodes.length !== 1 || !online(members[0]!.local))) {
     throw applyRefusal('SDN_NODES_UNKNOWN', 'The cluster status does not account for every cluster node, so the nodes that apply reloads are unknown.', 'Read /cluster/status and restore a complete cluster status first.')
@@ -409,7 +411,7 @@ async function checkNode(credentials: Credentials, release: string, node: string
   const dryRun = await readView(credentials, '/cluster/sdn/dry-run', { node }, release) as Entry
   if (dryRun['frr-diff']) throw applyRefusal('SDN_FRR_DIFF', `The SDN dry-run of node ${node} changes its FRR configuration, which apply does not admit.`, `Read GET /cluster/sdn/dry-run for node ${node} privately.`)
   // Proxmox generates a zone only on the nodes it lists, or on every node when it lists none.
-  const bridges = [...new Set(vlanZones.filter(zone => !zone.nodes || String(zone.nodes).split(',').includes(node)).map(zone => String(zone.bridge)))].sort()
+  const bridges = [...new Set(vlanZones.filter(zone => !zone.nodes || nodeList(String(zone.nodes)).includes(node)).map(zone => String(zone.bridge)))].sort()
   const network = await observeNodeNetwork(credentials, node, bridges)
   const observe = `Run proxmox-axi network observe --api-node ${node} privately with the bridge of each VLAN zone for the reasons.`
   if (network.staged.status !== 'known') throw applyRefusal('SDN_NODE_NETWORK_UNKNOWN', `Whether node ${node} has a staged network change is unknown, and the reload would activate one.`, observe)
@@ -485,7 +487,7 @@ async function prepareApply(credentials: Credentials, release: string, journal: 
     ...checked.map(({ node, dryRun, network, bridges, carrying }) => ({ part: 'node', node, dryRun, interfaces: diffSummary(dryRun['interfaces-diff']).interfaces,
       vlanBridges: bridges, nodeAddressBridges: carrying, network: network satisfies NodeNetworkAnswers }))]
   return { binding: { sdnSession: sent.map(({ id, operation, status, upid }) => ({ id, operation, status, upid })), sdnViews: boundViews(views),
-    sdnStaged: [...staged.entries()].map(([key, rows]) => [key, unordered(rows)]), sdnStatus: unordered(status), sdnNodes: checked.map(({ node, dryRun, network }) => ({ node, dryRun, network })) },
+    sdnStaged: [...staged.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, rows]) => [key, unordered(rows)]), sdnStatus: unordered(status), sdnNodes: checked.map(({ node, dryRun, network }) => ({ node, dryRun, network })) },
   nodes, frames: parts.map((part, index) => ({ frame: index + 1, frames: parts.length, ...part })), summary, warnings: [
     ...Object.values(counted).some(count => count) ? [] : ['NOTHING VISIBLE IS PENDING: the apply still reloads the network on every cluster node and commits any pending change this account cannot see.'],
     ...risky.length ? [`MANAGEMENT RISK on ${risky.join(', ')}: a VLAN zone bridge statically carries the node address, and the reload adds VLAN interfaces on that bridge or its ports. The private plan names the bridges.`] : [],

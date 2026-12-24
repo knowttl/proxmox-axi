@@ -32,6 +32,9 @@ const canary = 'CANARY-dry-run'
 // The kinds pve-network commits from the staged configuration, with the ID field of each pending view.
 const kinds = { zones: 'zone', vnets: 'vnet', subnets: 'subnet', controllers: 'controller', fabrics: 'id', 'route-maps': 'route-map-id', 'prefix-lists': 'id' } as const
 type Kind = keyof typeof kinds
+type Reload = 'OK' | 'failed' | 'running' | 'missing' | 'other-user' | 'denied'
+// Answers to the apply that are not Proxmox's own JSON error: a proxy page, plain text, an empty body, and JSON with keys Proxmox never sends.
+type ForeignAnswer = 'proxy-403' | 'text-401' | 'empty-400' | 'extra-403' | 'extra-refusal'
 interface Node { name: string, ip: string, online: number, dryRun?: { status: number, body: Row }, staged?: string, networkDenied?: boolean, rows?: Row[] }
 
 test('SDN apply commits only explained pending changes after every node gate and keeps the lock', async t => {
@@ -42,8 +45,10 @@ test('SDN apply commits only explained pending changes after every node gate and
   const store = () => Object.fromEntries(Object.keys(kinds).map(kind => [kind, new Map<string, Row>()])) as Record<Kind, Map<string, Row>>
   const fake = { held: undefined as string | undefined, running: store(), config: store(), hidden: new Set<string>(), nodes: [] as Node[],
     cluster: { nodes: undefined as number | undefined, quorate: 1 }, statusDenied: false, task: 'OK',
-    reloads: {} as Record<string, 'OK' | 'failed' | 'running' | 'missing' | 'other-user' | 'denied'>,
-    apply: 'normal' as 'normal' | 'lost' | 'error' | 'forbidden' | 'stays', edit: 'normal' as 'normal' | 'lost' | 'lost-before' | 'stale' }
+    reloads: {} as Record<string, Reload | Reload[]>, reverseStatus: false,
+    apply: 'normal' as 'normal' | 'lost' | 'error' | 'forbidden' | ForeignAnswer | 'stays', edit: 'normal' as 'normal' | 'lost' | 'lost-before' | 'stale' }
+  // Controls that hold or slow an answer, outside the fake state that each case restores.
+  const hooks = { slowZones: 0, holdStatus: undefined as undefined | (() => void), holdReloads: undefined as undefined | Promise<void>, settleReloads: {} as Record<string, number> }
   const minted: string[] = []
   const requests: { method: string, path: string, body: string }[] = []
   const digest = (map: Map<string, Row>) => createHash('sha1').update(JSON.stringify([...map.entries()].sort())).digest('hex')
@@ -87,6 +92,11 @@ test('SDN apply commits only explained pending changes after every node gate and
       }
       if (route === apply && request.method === 'PUT') {
         if (fake.apply === 'forbidden') return send(403, { message: 'Permission check failed (/sdn, SDN.Allocate)' })
+        if (fake.apply === 'proxy-403') return response.writeHead(403, { 'Content-Type': 'text/html' }).end('<html><body>Permission check failed (/, SDN.Allocate)</body></html>')
+        if (fake.apply === 'text-401') return response.writeHead(401, { 'Content-Type': 'text/plain' }).end('authentication failure')
+        if (fake.apply === 'empty-400') return response.writeHead(400, { 'Content-Type': 'application/json' }).end()
+        if (fake.apply === 'extra-403') return send(403, { data: null, message: 'Permission check failed (/, SDN.Allocate)', proxy: 'edge' })
+        if (fake.apply === 'extra-refusal') return response.writeHead(500, tokenRefusal.split('\n')[0], { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: null, message: tokenRefusal, proxy: 'edge' }))
         if (fake.held && form.get('lock-token') !== fake.held) return refuse(tokenRefusal)
         // API/SDN.pm reload commits every staged file before it starts the reload task.
         for (const kind of Object.keys(kinds) as Kind[]) {
@@ -109,12 +119,22 @@ test('SDN apply commits only explained pending changes after every node gate and
       // Each node's reload task, which the apply task starts as the same user.
       const nodeTasks = /^\/nodes\/([^/]+)\/tasks$/.exec(route)
       if (nodeTasks) {
-        const reload = fake.reloads[nodeTasks[1]!] ?? 'OK'
-        if (reload === 'denied') return send(403, { message: `Permission check failed (/nodes/${nodeTasks[1]}, Sys.Audit)` })
-        if (reload === 'missing') return send(200, { data: [] })
-        return send(200, { data: [{ upid: `UPID:${nodeTasks[1]}:00002345:00006789:676A1B2D:srvreload:networking:synthetic@pve!sdn:`, node: nodeTasks[1], pid: 9029, pstart: 26505,
-          starttime: 1735000001, type: 'srvreload', id: 'networking', user: reload === 'other-user' ? 'other@pve!audit' : 'synthetic@pve!sdn',
-          ...(reload === 'running' ? {} : { endtime: 1735000005, status: reload === 'failed' ? 'command \'ifreload -a\' failed: exit code 1' : 'OK' }) }] })
+        const name = nodeTasks[1]!
+        const answer = () => {
+          const reload = fake.reloads[name] ?? 'OK'
+          if (reload === 'denied') return send(403, { message: `Permission check failed (/nodes/${name}, Sys.Audit)` })
+          if (reload === 'missing') return send(200, { data: [] })
+          // A node that settles after some reads reports its reload as running until then.
+          const settling = (hooks.settleReloads[name] ?? 0) > 0
+          if (settling) hooks.settleReloads[name]!--
+          // Proxmox lists the newest task first and returns at most limit rows, 50 by default.
+          const rows = (Array.isArray(reload) ? reload : [reload]).map((kind, index) => ({ upid: `UPID:${name}:0000234${index}:00006789:676A1B2${index}:srvreload:networking:synthetic@pve!sdn:`,
+            node: name, pid: 9029 + index, pstart: 26505, starttime: 1735000001 + index, type: 'srvreload', id: 'networking', user: kind === 'other-user' ? 'other@pve!audit' : 'synthetic@pve!sdn',
+            ...(kind === 'running' || settling ? {} : { endtime: 1735000005 + index, status: kind === 'failed' ? 'command \'ifreload -a\' failed: exit code 1' : 'OK' }) })).reverse()
+          return send(200, { data: rows.slice(0, Number(url.searchParams.get('limit') ?? 50)) })
+        }
+        if (hooks.holdReloads) return void hooks.holdReloads.then(answer)
+        return answer()
       }
       const edited = /^\/cluster\/sdn\/(zones|vnets)(?:\/([^/]+))?$|^\/cluster\/sdn\/vnets\/([^/]+)\/subnets(?:\/([^/]+))?$/.exec(route)
       if (edited && request.method !== 'GET') {
@@ -140,9 +160,11 @@ test('SDN apply commits only explained pending changes after every node gate and
       }
       if (request.method !== 'GET') return send(500, {})
       if (route === '/cluster/status') {
+        if (hooks.holdStatus) return hooks.holdStatus()
         if (fake.statusDenied) return send(403, { message: 'Permission check failed (/, Sys.Audit)' })
+        const members = fake.nodes.map((node, index) => ({ id: `node/${node.name}`, name: node.name, type: 'node', ip: node.ip, nodeid: index + 1, local: index ? 0 : 1, online: node.online }))
         return send(200, { data: [{ id: 'cluster', name: 'synthetic', type: 'cluster', version: 3, quorate: fake.cluster.quorate, nodes: fake.cluster.nodes ?? fake.nodes.length },
-          ...fake.nodes.map((node, index) => ({ id: `node/${node.name}`, name: node.name, type: 'node', ip: node.ip, nodeid: index + 1, local: index ? 0 : 1, online: node.online }))] })
+          ...fake.reverseStatus ? members.reverse() : members] })
       }
       if (route === '/cluster/sdn/dry-run') {
         const node = fake.nodes.find(row => row.name === url.searchParams.get('node'))
@@ -167,6 +189,7 @@ test('SDN apply commits only explained pending changes after every node gate and
       if (vnetSubnets) return send(200, { data: (pending ? pendingView('subnets') : staged('subnets')).filter(row => row.vnet === vnetSubnets[1]) })
       const view = ({ [zones]: 'zones', [vnets]: 'vnets', '/cluster/sdn/controllers': 'controllers', '/cluster/sdn/fabrics/fabric': 'fabrics',
         '/cluster/sdn/prefix-lists': 'prefix-lists', '/cluster/sdn/route-maps/entries': 'route-maps' } as Record<string, Kind>)[route]
+      if (view === 'zones' && pending && hooks.slowZones) return void setTimeout(() => send(200, { data: pendingView(view) }), hooks.slowZones)
       if (view) return send(200, { data: pending ? pendingView(view) : staged(view) })
       if (route === '/cluster/sdn/fabrics/all') return send(200, { data: { fabrics: pendingView('fabrics'), nodes: [] } })
       return send(200, { data: [] })
@@ -187,7 +210,7 @@ test('SDN apply commits only explained pending changes after every node gate and
     }
     return parsed
   }
-  const run = async (args: string[], privateResult = true) => {
+  const start = (args: string[], privateResult = true) => {
     const child = spawn(process.execPath, [executable, ...args, '--config', config, '--format', 'json'], {
       env: { ...environment, SDN_TOKEN: 'synthetic-token', PROXMOX_AXI_HOST_OPERATIONS: JSON.stringify(grants),
         PROXMOX_AXI_WRITE_LOG: journal, PROXMOX_AXI_RESULT_FD: privateResult ? '3' : '' },
@@ -197,17 +220,29 @@ test('SDN apply commits only explained pending changes after every node gate and
     child.stdout!.on('data', chunk => { stdout += chunk.toString() })
     child.stderr!.on('data', chunk => { stderr += chunk.toString() })
     if (privateResult) (child.stdio[3] as Readable).on('data', chunk => { bytes = Buffer.concat([bytes, chunk]) })
-    const code = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
-    publicText.push(stdout, stderr)
+    const done = (async () => {
+      const code = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
+      publicText.push(stdout, stderr)
+      return { code, stdout, stderr, frames: frames(bytes) }
+    })()
+    return { child, done }
+  }
+  const run = async (args: string[], privateResult = true) => {
+    const { code, stdout, stderr, frames } = await start(args, privateResult).done
     assert.equal(stderr, '')
     assert.ok(Buffer.byteLength(stdout) <= 65536)
-    return { code, value: JSON.parse(stdout), frames: frames(bytes) }
+    return { code, value: JSON.parse(stdout), frames }
   }
   let bodies = 0
   const command = async (verb: string, route: string, api: Row, flags: string[]) => {
     const body = join(scratch, `request-${bodies++}.json`)
     await writeFile(body, JSON.stringify(api), { mode: 0o600 })
     return run([verb, route, '--body-file', body, ...flags])
+  }
+  const bodyFile = async (api: Row) => {
+    const body = join(scratch, `request-${bodies++}.json`)
+    await writeFile(body, JSON.stringify(api), { mode: 0o600 })
+    return body
   }
   const confirmed = async (verb: string, route: string, api: Row, flags: string[] = []) => {
     const preview = await command(verb, route, api, ['--preview', ...flags])
@@ -235,7 +270,7 @@ test('SDN apply commits only explained pending changes after every node gate and
   const nodes = (count: number): Node[] => Array.from({ length: count }, (_, index) => ({ name: `node-${String.fromCharCode(97 + (index % 26))}${index >= 26 ? index : ''}`, ip: `192.0.2.${10 + index}`, online: 1 }))
   // Every case starts from applied zones, a VNet and a subnet, with nothing pending, takes the lock and edits through the tool.
   const reset = async (count = 3) => {
-    Object.assign(fake, { held: undefined, running: store(), config: store(), nodes: nodes(count), cluster: { nodes: undefined, quorate: 1 }, statusDenied: false, task: 'OK', reloads: {}, apply: 'normal', edit: 'normal' })
+    Object.assign(fake, { held: undefined, running: store(), config: store(), nodes: nodes(count), cluster: { nodes: undefined, quorate: 1 }, statusDenied: false, task: 'OK', reloads: {}, reverseStatus: false, apply: 'normal', edit: 'normal' })
     fake.hidden.clear()
     fake.running.zones.set('zones', { type: 'simple' }).set('zoneu', { type: 'simple' })
     fake.running.vnets.set('vneta', { type: 'vnet', zone: 'zones' })
@@ -301,6 +336,7 @@ test('SDN apply commits only explained pending changes after every node gate and
       assert.ok(messages.some(text => text.startsWith(start)), start)
     }
     assert.equal(messages.some(text => text.startsWith('NOTHING VISIBLE')), false)
+    assert.ok(messages.some(text => text.startsWith('MANAGEMENT RISK: a reload') && text.includes('out-of-band console') && text.includes('roll back under the lock')), 'recovery')
     // Every gate is read again before the request.
     for (const read of ['/cluster/status', '/cluster/sdn/dry-run?node=node-c', '/nodes/node-c/network', '/cluster/sdn/zones?pending=1']) {
       assert.ok(requests.slice(from).some(row => row.path === `/api2/json${read}`), read)
@@ -319,7 +355,7 @@ test('SDN apply commits only explained pending changes after every node gate and
     const task = await run(['task', 'wait', '--api-node', 'node-a', '--api-upid', upid, '--journal', preview.value.id], false)
     assert.equal(task.value.status, 'success', JSON.stringify(task.value))
     assert.deepEqual(task.value.nodes, ['node-a', 'node-b', 'node-c'].map(node => ({ node, reload: 'reloaded' })))
-    assert.match(String(task.value.note), /^3 of 3 nodes have a reload task that ended OK\. That shows that each reload ran, not that every interface came up as planned/)
+    assert.match(String(task.value.note), /^3 of 3 nodes have only reload tasks that ended OK\. Each node lists its reload tasks from the start time of the apply task, so a node whose clock is behind can hide its reload\. That shows that each reload ran, not that every interface came up as planned/)
     assert.equal((await show(preview.value.id)).status, 'success')
     for (const node of ['node-a', 'node-b', 'node-c']) {
       assert.ok(requests.some(row => row.path.startsWith(`/api2/json/nodes/${node}/tasks?`) && row.path.includes('typefilter=srvreload') && row.path.includes('since=1735000000')), node)
@@ -494,23 +530,23 @@ test('SDN apply commits only explained pending changes after every node gate and
     const task = await run(['task', 'wait', '--api-node', 'node-a', '--api-upid', upid, '--journal', preview.value.id], false)
     assert.equal(task.value.status, 'uncertain', JSON.stringify(task.value))
     assert.equal(task.code, 1)
-    assert.ok(String(task.value.note).startsWith('The apply task failed after Proxmox committed the SDN configuration, so some nodes may have reloaded and others not. 3 of 3 nodes have a reload task that ended OK.'))
+    assert.ok(String(task.value.note).startsWith('The apply task failed after Proxmox committed the SDN configuration, so some nodes may have reloaded and others not. 3 of 3 nodes have only reload tasks that ended OK.'))
     assert.ok(String(task.value.note).endsWith(uncertainNote))
     assert.equal((await show(preview.value.id)).status, 'uncertain')
   })
 
   await t.test('the task is followed to each node, and a partly applied result is reported as such', async () => {
     for (const [label, reloads, status, start] of [
-      ['partly applied', { 'node-b': 'failed', 'node-c': 'missing' }, 'uncertain', 'PARTLY APPLIED: Proxmox committed the SDN configuration, but not every node is known to have reloaded. 1 of 3 nodes have a reload task that ended OK. Reload failed on node-b. No reload task found on node-c.'],
-      ['another user\'s reload', { 'node-a': 'other-user' }, 'uncertain', 'PARTLY APPLIED: Proxmox committed the SDN configuration, but not every node is known to have reloaded. 2 of 3 nodes have a reload task that ended OK. No reload task found on node-a.'],
-      ['unreadable', { 'node-c': 'denied' }, 'uncertain', 'PARTLY APPLIED: Proxmox committed the SDN configuration, but not every node is known to have reloaded. 2 of 3 nodes have a reload task that ended OK. Reload tasks could not be read on node-c.'],
-      ['still running', { 'node-b': 'running' }, 'running', '2 of 3 nodes have a reload task that ended OK. Still reloading on node-b. Wait again for the remaining reloads.'],
+      ['partly applied', { 'node-b': 'failed', 'node-c': 'missing' }, 'uncertain', 'PARTLY APPLIED: Proxmox committed the SDN configuration, but not every node is known to have reloaded. 1 of 3 nodes have only reload tasks that ended OK. Reload failed on node-b. No reload task found on node-c.'],
+      ['another user\'s reload', { 'node-a': 'other-user' }, 'uncertain', 'PARTLY APPLIED: Proxmox committed the SDN configuration, but not every node is known to have reloaded. 2 of 3 nodes have only reload tasks that ended OK. No reload task found on node-a.'],
+      ['unreadable', { 'node-c': 'denied' }, 'uncertain', 'PARTLY APPLIED: Proxmox committed the SDN configuration, but not every node is known to have reloaded. 2 of 3 nodes have only reload tasks that ended OK. Reload tasks could not be read on node-c.'],
+      ['still running', { 'node-b': 'running' }, 'running', '2 of 3 nodes have only reload tasks that ended OK. Still reloading on node-b. Each node lists its reload tasks from the start time of the apply task, so a node whose clock is behind can hide its reload. Wait again for the remaining reloads.'],
     ] as const) {
       const ref = await edited()
       const { preview, result } = await confirmed('set', apply, ref)
       assert.equal(result.value.status, 'accepted', label)
       fake.reloads = { ...reloads }
-      const task = await run(['task', 'wait', '--api-node', 'node-a', '--api-upid', upid, '--journal', preview.value.id], false)
+      const task = await run(['task', 'wait', '--api-node', 'node-a', '--api-upid', upid, '--journal', preview.value.id, '--wait-ms', '600'], false)
       assert.equal(task.value.status, status, `${label}: ${JSON.stringify(task.value)}`)
       assert.ok(String(task.value.note).startsWith(start), `${label}: ${task.value.note}`)
       if (status === 'uncertain') {
@@ -557,7 +593,7 @@ test('SDN apply commits only explained pending changes after every node gate and
     const { preview, result } = await confirmed('set', apply, ref)
     assert.equal(preview.frames.filter(part => part.part === 'node').length, 48)
     assert.equal((preview.value.apply.nodes as Row[]).length, 48)
-    assert.deepEqual((preview.value.apply.nodes as Row[])[47], { node: 'node-v47', interfacesDiff: { added: 1200, removed: 0 }, interfaces: 600, vlanBridges: 1, nodeAddressBridges: 0 })
+    assert.deepEqual((preview.value.apply.nodes as Row[]).find(node => node.node === 'node-v47'), { node: 'node-v47', interfacesDiff: { added: 1200, removed: 0 }, interfaces: 600, vlanBridges: 1, nodeAddressBridges: 0 })
     assert.equal(result.value.status, 'accepted')
 
     for (const [label, size] of [['a frame over the limit', 64000], ['a response over the limit', 70000]] as const) {
@@ -566,6 +602,142 @@ test('SDN apply commits only explained pending changes after every node gate and
       fake.nodes[1]!.dryRun = { status: 200, body: { data: { 'interfaces-diff': `+${'x'.repeat(size)}\n` } } }
       await refusedAtPreview(again, 'OUTPUT_LIMIT', label)
     }
+  })
+
+  await t.test('a VLAN zone node list split on spaces or semicolons needs its bridge on exactly those nodes', async () => {
+    // pve-common split_list splits a node list on commas, semicolons and spaces, and the zone is generated only there.
+    const bridged = (iface: string, ip: string): Row[] => [{ iface: 'eno2', type: 'eth', method: 'manual', active: 1, exists: 1 },
+      { iface, type: 'bridge', bridge_ports: 'eno2', method: 'manual' }, { iface: 'vmbr0', type: 'bridge', bridge_ports: '', method: 'static', cidr: `${ip}/24` }]
+    for (const [list, node] of [['node-a node-b', 'node-a'], ['node-c;node-b', 'node-b']] as const) {
+      const ref = await reset()
+      for (const store of [fake.running, fake.config]) store.zones.set('zonep', { type: 'vlan', bridge: 'vmbr9', nodes: list })
+      const result = await refusedAtPreview(ref, 'SDN_BRIDGE_MISSING', list)
+      assert.ok(message(result).startsWith(`On node ${node}, a VLAN zone bridge does not exist`), message(result))
+    }
+    const ref = await reset()
+    for (const store of [fake.running, fake.config]) store.zones.set('zonep', { type: 'vlan', bridge: 'vmbr9', nodes: 'node-b  node-c' })
+    for (const node of fake.nodes.slice(1)) node.rows = bridged('vmbr9', node.ip)
+    const { preview, result } = await confirmed('set', apply, ref)
+    assert.deepEqual((preview.value.apply.nodes as Row[]).map(node => [node.node, node.vlanBridges]), [['node-a', 0], ['node-b', 1], ['node-c', 1]])
+    assert.equal(result.value.status, 'accepted')
+  })
+
+  await t.test('an apply answer that is not Proxmox JSON is uncertain, gives no hint from its body and keeps apply refused', async () => {
+    for (const mode of ['proxy-403', 'text-401', 'empty-400', 'extra-403', 'extra-refusal'] as const) {
+      const ref = await edited()
+      const preview = await command('set', apply, ref, ['--preview'])
+      assert.equal(preview.code, 0, `${mode}: ${JSON.stringify(preview.value)}`)
+      fake.apply = mode
+      const from = requests.length
+      const result = await command('set', apply, ref, ['--confirm', preview.value.confirmation])
+      fake.apply = 'normal'
+      assert.equal(errorCode(result), 'WRITE_UNCERTAIN', `${mode}: ${JSON.stringify(result.value)}`)
+      assert.ok(message(result).endsWith(uncertainNote), `${mode}: ${message(result)}`)
+      assert.equal(message(result).includes('Permission check failed'), false, mode)
+      assert.equal(mutations(from).length, 1, mode)
+      assert.equal((await show(preview.value.id)).status, 'uncertain', mode)
+      await refusedAtPreview(ref, 'SDN_SESSION_UNCERTAIN', mode)
+    }
+  })
+
+  await t.test('two shells that confirm an apply and another apply or a rollback of one session send only one request', async () => {
+    for (const [verb, route] of [['set', apply], ['create', rollback]] as const) {
+      const ref = await edited()
+      const first = await command('set', apply, ref, ['--preview'])
+      const second = await command(verb, route, ref, ['--preview'])
+      assert.equal(second.code, 0, JSON.stringify(second.value))
+      // A slow pending view keeps both shells in their state check at the same time.
+      hooks.slowZones = 400
+      const from = requests.length
+      const results = await Promise.all([command('set', apply, ref, ['--confirm', first.value.confirmation]), command(verb, route, ref, ['--confirm', second.value.confirmation])])
+      hooks.slowZones = 0
+      assert.equal(mutations(from).length, 1, `${verb} ${route}: ${JSON.stringify(results.map(result => result.value))}`)
+      const sent = results.filter(result => ['accepted', 'success'].includes(String(result.value.status)))
+      const refused = results.filter(result => ['SDN_SESSION_UNCERTAIN', 'CONFIRMATION_MISMATCH'].includes(String(errorCode(result))))
+      assert.deepEqual([sent.length, refused.length], [1, 1], JSON.stringify(results.map(result => result.value)))
+    }
+  })
+
+  await t.test('a shell that dies while it checks the session does not block the next confirmation', async () => {
+    const ref = await edited()
+    const first = await command('set', apply, ref, ['--preview'])
+    const second = await command('set', apply, ref, ['--preview'])
+    let reached!: () => void
+    const held = new Promise<void>(resolve => { reached = resolve })
+    hooks.holdStatus = () => reached()
+    const doomed = start(['set', apply, '--body-file', await bodyFile(ref), '--confirm', first.value.confirmation])
+    await held
+    hooks.holdStatus = undefined
+    doomed.child.kill('SIGKILL')
+    await doomed.done
+    const from = requests.length
+    const result = await command('set', apply, ref, ['--confirm', second.value.confirmation])
+    assert.equal(result.value.status, 'accepted', JSON.stringify(result.value))
+    assert.equal(mutations(from).length, 1)
+  })
+
+  await t.test('the confirmation does not depend on the row order of the cluster status', async () => {
+    const ref = await edited()
+    const preview = await command('set', apply, ref, ['--preview'])
+    fake.reverseStatus = true
+    const result = await command('set', apply, ref, ['--confirm', preview.value.confirmation])
+    assert.equal(result.value.status, 'accepted', JSON.stringify(result.value))
+  })
+
+  await t.test('every reload task of a node in the window counts, and the record is saved once the reloads are known', async () => {
+    const wait = (journalId: string, ...flags: string[]) => ['task', 'wait', '--api-node', 'node-a', '--api-upid', upid, '--journal', journalId, ...flags]
+    let ref = await edited()
+    let { preview, result } = await confirmed('set', apply, ref)
+    assert.equal(result.value.status, 'accepted')
+    // node-a's oldest reload failed and would be the 51st row of the default page.
+    fake.reloads = { 'node-a': ['failed', ...Array<Reload>(50).fill('OK')], 'node-b': ['OK', 'failed'], 'node-c': ['OK', 'running'] }
+    const from = requests.length
+    let task = await run(wait(preview.value.id, '--wait-ms', '600'), false)
+    assert.deepEqual(task.value.nodes, [{ node: 'node-a', reload: 'failed' }, { node: 'node-b', reload: 'failed' }, { node: 'node-c', reload: 'running' }], JSON.stringify(task.value))
+    assert.equal(task.value.status, 'uncertain')
+    assert.match(String(task.value.note), /a node whose clock is behind/)
+    for (const row of requests.slice(from).filter(row => /\/nodes\/[^/]+\/tasks\?/.test(row.path))) assert.ok(Number(new URLSearchParams(row.path.split('?')[1]).get('limit')) > 51, row.path)
+    // A full page may have dropped a row, so that node is not known to have reloaded.
+    fake.reloads = { 'node-c': Array<Reload>(200).fill('OK') }
+    assert.deepEqual((await run(['journal', 'reconcile', preview.value.id], false)).value.journal.observation.nodes,
+      [{ node: 'node-a', reload: 'reloaded' }, { node: 'node-b', reload: 'reloaded' }, { node: 'node-c', reload: 'unreadable' }])
+
+    // A reload still running is waited for, up to the limit of the wait.
+    ref = await edited();
+    ({ preview, result } = await confirmed('set', apply, ref))
+    fake.reloads = {}
+    hooks.settleReloads = { 'node-b': 2 }
+    task = await run(wait(preview.value.id), false)
+    assert.equal(task.value.status, 'success', JSON.stringify(task.value))
+    assert.deepEqual(hooks.settleReloads, { 'node-b': 0 })
+
+    // The status is saved only after every node's reloads are read.
+    ref = await edited();
+    ({ preview, result } = await confirmed('set', apply, ref))
+    let release!: () => void
+    hooks.holdReloads = new Promise<void>(resolve => { release = resolve })
+    const before = requests.length
+    const waiting = start(wait(preview.value.id), false)
+    while (!requests.slice(before).some(row => /\/nodes\/[^/]+\/tasks\?/.test(row.path))) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal((await show(preview.value.id)).status, 'accepted')
+    hooks.holdReloads = undefined
+    release()
+    assert.equal(JSON.parse((await waiting.done).stdout).status, 'success')
+    assert.equal((await show(preview.value.id)).status, 'success')
+  })
+
+  await t.test('an apply whose check after the write failed stays uncertain whatever the task and reloads show', async () => {
+    const ref = await edited()
+    const preview = await command('set', apply, ref, ['--preview'])
+    fake.apply = 'stays'
+    assert.equal(errorCode(await command('set', apply, ref, ['--confirm', preview.value.confirmation])), 'WRITE_UNCERTAIN')
+    fake.apply = 'normal'
+    const task = await run(['task', 'wait', '--api-node', 'node-a', '--api-upid', upid, '--journal', preview.value.id], false)
+    assert.equal(task.value.status, 'uncertain', JSON.stringify(task.value))
+    assert.equal(task.code, 1)
+    assert.deepEqual(task.value.nodes, ['node-a', 'node-b', 'node-c'].map(node => ({ node, reload: 'reloaded' })))
+    assert.equal((await show(preview.value.id)).status, 'uncertain')
+    assert.equal((await run(['journal', 'reconcile', preview.value.id], false)).value.journal.status, 'uncertain')
   })
 
   await t.test('no lock token, diff, address, bridge or provider text appears outside the private channel', async () => {

@@ -218,7 +218,7 @@ test('SDN rollback under the held lock discards every pending change and keeps t
     assert.ok(String(result.value.note).endsWith('IPAM was not rolled back.'))
   })
 
-  await t.test('no recorded lock, a released lock, a token Proxmox rejects and a 403 change nothing', async () => {
+  await t.test('no recorded lock, a released lock, a token Proxmox rejects and its 403 change nothing, and a proxy page is uncertain', async () => {
     const stray = join(scratch, 'stray.token')
     await writeFile(stray, `${randomUUID()}\n`, { mode: 0o600 })
     let ref = await reset(stageChanges)
@@ -232,7 +232,7 @@ test('SDN rollback under the held lock discards every pending change and keeps t
 
     for (const [label, change, code] of [['another holder', () => { fake.held = randomUUID() }, 'SDN_LOCK_TOKEN_REJECTED'], ['permission', () => { fake.mode = 'forbidden' }, 'PERMISSION_DENIED'],
       ['bad request', () => { fake.mode = 'bad-request' }, 'HTTP_ERROR'], ['unauthorized', () => { fake.mode = 'unauthorized' }, 'AUTH_REQUIRED'],
-      ['proxy page', () => { fake.mode = 'proxy-forbidden' }, 'PERMISSION_DENIED']] as const) {
+      ['proxy page', () => { fake.mode = 'proxy-forbidden' }, 'WRITE_UNCERTAIN']] as const) {
       ref = await reset(stageChanges)
       const preview = await command('create', rollback, ref, ['--preview'])
       assert.equal(preview.code, 0, JSON.stringify(preview.value))
@@ -240,11 +240,12 @@ test('SDN rollback under the held lock discards every pending change and keeps t
       from = requests.length
       const refused = await command('create', rollback, ref, ['--confirm', preview.value.confirmation])
       assert.equal(errorCode(refused), code, `${label}: ${JSON.stringify(refused.value)}`)
-      if (label === 'proxy page') assert.equal(message(refused), 'Request returned HTTP 403. The request was refused with HTTP 403. The vendored contract documents SDN.Allocate on /sdn.')
+      // A proxy page is not Proxmox's answer, so it proves nothing about the rollback.
+      if (label === 'proxy page') assert.match(message(refused), /^Write or private delivery outcome is uncertain; journal [0-9a-f-]+\. PERMISSION_DENIED: Request returned HTTP 403\. The SDN lock is still held either way/)
       else if (code === 'PERMISSION_DENIED') assert.ok(message(refused).endsWith('Proxmox refused the request before the handler ran, so nothing was changed. The vendored contract documents SDN.Allocate on /sdn.'), message(refused))
       else if (code === 'SDN_LOCK_TOKEN_REJECTED') assert.match(message(refused), /Nothing was changed or released\.$/)
       else assert.ok(message(refused).includes('Proxmox refused the request before the handler ran, so nothing was changed.'), message(refused))
-      assert.equal((await show(preview.value.id)).status, 'failed')
+      assert.equal((await show(preview.value.id)).status, label === 'proxy page' ? 'uncertain' : 'failed')
       assert.equal(mutations(from).length, 1)
       assert.equal(same(), false, label)
     }

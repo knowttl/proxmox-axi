@@ -256,6 +256,7 @@ Zones of type `simple` and `vlan`, VNets in those zones, and subnets of those VN
 An explicit rollback under the held lock discards all pending SDN changes of every user, keeps the lock held, and does not restore IPAM.
 A confirmed apply with `set /cluster/sdn` under the held lock commits all pending SDN changes and reloads the network on every node, only when every visible pending change comes from this session's journaled edits and every node passes its dry-run and network checks.
 It keeps the lock held, and `task wait` with its journal ID follows the reload of each node and reports a partly applied result as such.
+For an SDN write, a 400, 401 or 403 that is not Proxmox's own JSON answer is uncertain, not failed.
 Neither rollback nor apply is admitted through batches.
 
 ### Guest power control

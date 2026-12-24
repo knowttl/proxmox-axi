@@ -79,7 +79,7 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     if (response.statusCode === 400 && errors && typeof errors === 'object' && !Array.isArray(errors) &&
       Object.keys(errors).length === 1 && (errors as Record<string, unknown>).iface === 'interface does not exist') failure.interfaceMissing = true
     const message = typeof bodyMessage === 'string' ? bodyMessage : response.statusMessage?.slice(0, 1024)
-    if (json && typeof bodyMessage === 'string') {
+    if (failure.vendorAnswer && typeof bodyMessage === 'string') {
       const refusal = lockRefusal(response.statusCode ?? 0, bodyMessage)
       if (refusal) failure.lockRefusal = refusal
     }

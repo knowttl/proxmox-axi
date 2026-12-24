@@ -44,7 +44,8 @@ export async function taskOperation(credentials: Credentials, command: string, v
     validateResponse(data, contract.returns)
     if (command === 'log') return { upid, data: credentials.results.sanitize((data as { n: number, t: string }[]).map(({ n, t }) => ({ n, t }))) }
     status = outcome(data, node, upid)
-    if (record && journal) {
+    // An SDN apply record is saved once, after its node reloads are known.
+    if (record && journal && committed === undefined) {
       await journal.update(record.id, current => {
         if (current.upid === upid) current.status = status = mergeTaskStatus(current.status, status)
         else {
@@ -57,12 +58,20 @@ export async function taskOperation(credentials: Credentials, command: string, v
     await setTimeout(Math.min(250, Math.max(0, deadline - performance.now())))
   } while (performance.now() < deadline)
   let applied: { reloads: NodeReload[], note: string } | undefined
-  if (committed !== undefined && status !== 'running' && record?.nodes && journal) {
-    const reloads = await nodeReloads(credentials, record.nodes, data as Record<string, unknown>)
-    const settled = applyOutcome(status, reloads, committed)
-    status = settled.status
-    applied = { reloads, note: settled.note }
-    await journal.update(record.id, current => { current.status = status; current.observation = { at: Date.now(), nodes: reloads } })
+  if (committed !== undefined && record && journal) {
+    let reloads: NodeReload[] | undefined
+    // A wait keeps reading the reloads, up to its limit, while one is still running.
+    while (status !== 'running' && record.nodes) {
+      reloads = await nodeReloads(credentials, record.nodes, data as Record<string, unknown>)
+      if (command !== 'wait' || !reloads.some(row => row.reload === 'running') || performance.now() >= deadline) break
+      await setTimeout(Math.min(250, Math.max(0, deadline - performance.now())))
+    }
+    const settled = reloads && applyOutcome(status, reloads, committed, record.postWriteCheck === 'failed')
+    if (reloads && settled) applied = { reloads, note: settled.note }
+    await journal.update(record.id, current => {
+      current.status = status = settled?.status ?? mergeTaskStatus(current.status, status)
+      if (reloads) current.observation = { at: Date.now(), nodes: reloads }
+    })
   }
   if (status === 'failed' || status === 'uncertain') process.exitCode = 1
   const { status: processState, ...details } = data as Record<string, unknown>
@@ -74,31 +83,36 @@ export async function taskOperation(credentials: Credentials, command: string, v
 type NodeReload = { node: string, reload: 'reloaded' | 'failed' | 'running' | 'missing' | 'unreadable' }
 
 // The apply task runs pvesh set /nodes/<node>/network for every node, which starts a srvreload task there as the same user.
-// The earliest such task since the apply started is taken as that node's reload, so a reload by the same user in that window could be counted instead.
+// Every such task since the apply started counts, so any failed one fails the node and any running one keeps it running, even when another reload by the same user caused it.
+// Proxmox returns at most limit rows, so a full page may have dropped one and leaves the node unreadable.
+const reloadRows = 200
 async function nodeReloads(credentials: Credentials, nodes: string[], parent: Record<string, unknown>): Promise<NodeReload[]> {
   const contract = selectContract('GET', '/nodes/{node}/tasks', 'published-current')
   const reloads: NodeReload[] = []
   for (const node of nodes) {
     let rows: Record<string, unknown>[]
     try {
-      rows = validateResponse(await executeRead(credentials, buildPath(contract, { node, typefilter: 'srvreload', since: parent.starttime, userfilter: parent.user, source: 'all' })),
+      rows = validateResponse(await executeRead(credentials, buildPath(contract, { node, typefilter: 'srvreload', since: parent.starttime, userfilter: parent.user, source: 'all', limit: reloadRows })),
         contract.returns) as Record<string, unknown>[]
     } catch (error) {
       if (!(error instanceof Failure)) throw error
       reloads.push({ node, reload: 'unreadable' })
       continue
     }
-    const task = rows.filter(row => row.type === 'srvreload' && row.node === node && row.user === parent.user && Number(row.starttime) >= Number(parent.starttime))
-      .sort((a, b) => Number(a.starttime) - Number(b.starttime))[0]
-    reloads.push({ node, reload: !task ? 'missing' : task.status === undefined || task.endtime === undefined ? 'running' : task.status === 'OK' ? 'reloaded' : 'failed' })
+    const tasks = rows.filter(row => row.type === 'srvreload' && row.node === node && row.user === parent.user && Number(row.starttime) >= Number(parent.starttime))
+    const ended = (task: Record<string, unknown>) => task.status !== undefined && task.endtime !== undefined
+    reloads.push({ node, reload: rows.length >= reloadRows ? 'unreadable' : !tasks.length ? 'missing' : tasks.some(task => ended(task) && task.status !== 'OK') ? 'failed' :
+      tasks.some(task => !ended(task)) ? 'running' : 'reloaded' })
   }
   return reloads
 }
 
-function applyOutcome(parent: TaskStatus, reloads: NodeReload[], uncertain: string): { status: TaskStatus, note: string } {
+function applyOutcome(parent: TaskStatus, reloads: NodeReload[], uncertain: string, checkFailed: boolean): { status: TaskStatus, note: string } {
   const named = (kind: NodeReload['reload']) => reloads.filter(row => row.reload === kind).map(row => row.node)
-  const counts = `${named('reloaded').length} of ${reloads.length} nodes have a reload task that ended OK.` +
-    (['failed', 'running', 'missing', 'unreadable'] as const).map(kind => named(kind).length ? ` ${reloadLabels[kind]} ${named(kind).join(', ')}.` : '').join('')
+  const counts = `${named('reloaded').length} of ${reloads.length} nodes have only reload tasks that ended OK.` +
+    (['failed', 'running', 'missing', 'unreadable'] as const).map(kind => named(kind).length ? ` ${reloadLabels[kind]} ${named(kind).join(', ')}.` : '').join('') +
+    ' Each node lists its reload tasks from the start time of the apply task, so a node whose clock is behind can hide its reload.'
+  if (checkFailed) return { status: 'uncertain', note: `The check after the apply failed, so the outcome stays uncertain whatever the task and the reloads show. ${counts} ${uncertain}` }
   if (parent !== 'success') return { status: 'uncertain', note: `The apply task failed after Proxmox committed the SDN configuration, so some nodes may have reloaded and others not. ${counts} ${uncertain}` }
   if (named('reloaded').length === reloads.length) return { status: 'success', note: `${counts} That shows that each reload ran, not that every interface came up as planned, because ifreload only warns for some failures. Read each node's SDN dry-run privately, where no diff means its generated SDN files match the committed configuration.` }
   if (named('running').length && named('running').length + named('reloaded').length === reloads.length) return { status: 'running', note: `${counts} Wait again for the remaining reloads.` }
@@ -118,8 +132,9 @@ function containsUpid(children: JournalRecord['children'], upid: string): boolea
   return !!children?.some(child => child.upid === upid || containsUpid(child.children, upid))
 }
 
+// A task result never settles a record that is already uncertain.
 function mergeTaskStatus(current: string, observed: TaskStatus): TaskStatus {
-  return current === 'failed' || observed === 'failed' ? 'failed' : current === 'success' ? 'success' : observed
+  return current === 'failed' || observed === 'failed' ? 'failed' : current === 'success' || current === 'uncertain' ? current : observed
 }
 
 function updateChildren(children: JournalRecord['children'], upid: string, status: TaskStatus): TaskStatus {
