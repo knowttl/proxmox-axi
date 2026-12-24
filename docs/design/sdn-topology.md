@@ -359,7 +359,8 @@ For each node, the apply preview reports privately:
 ## Effect policy and confirmation
 
 Each operation gets its own mutation ID with `effect: write`, `secrets: private-result`, shared write gates and `stateBinding: { kind: 'sdn' }`.
-The profile and any independent host policy must enable each ID.
+A profile with a `writes.operations` list must name each ID, and a profile without one allows every ID.
+In a hosted run the profile list and the independent host policy must both grant each ID.
 A preview binds the profile, release, operation, target IDs, normalized inputs, the lock token's fingerprint, the observed object digest when one exists, the visible pending views and the journaled edit set.
 An apply preview also binds every node's dry-run output and empty network pending diff.
 The tool repeats every bound read immediately before transmission and refuses on any change.
