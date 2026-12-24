@@ -246,20 +246,11 @@ The capture predates the network API commit, which adds a line-break pattern to 
 
 ### Pending SDN configuration
 
-This change provides private SDN inspection for `published-current` targets.
-Use `get` on the nine pending views, `/cluster/sdn/zones`, `/cluster/sdn/vnets`, `/cluster/sdn/vnets/{vnet}/subnets`, `/cluster/sdn/controllers`, `/cluster/sdn/fabrics/all`, `/cluster/sdn/fabrics/fabric`, `/cluster/sdn/fabrics/node`, `/cluster/sdn/prefix-lists` and `/cluster/sdn/route-maps/entries`, or on `/cluster/sdn/dry-run` for one node, with the inherited private result pipe.
-Follow the [installed SDN guide](skills/proxmox-axi/references/sdn.md) for permission filtering and size limits.
-Views are always read with `pending` set and report `visibility: unknown`, because the provider drops entries the caller cannot audit.
-A result larger than one private frame is refused with `OUTPUT_LIMIT`.
-The SDN global lock is taken with `create /cluster/sdn/lock` and released with `delete /cluster/sdn/lock`, each with a preview and an exact confirmation, for `published-current` targets only.
-The lock is taken with `allow-pending` fixed to false, and its token is delivered only on the private result pipe and given back as a `lock-token` SecretRef.
-Forced release is refused.
-Zones of type `simple` and `vlan`, VNets in those zones, and subnets of those VNets in zones with no IPAM or the `pve` IPAM, are created, updated and deleted under that lock, each with a private preview and an exact confirmation, as the [installed SDN guide](skills/proxmox-axi/references/sdn.md) describes.
-An explicit rollback under the held lock discards all pending SDN changes of every user, keeps the lock held, and does not restore IPAM.
-A confirmed apply with `set /cluster/sdn` under the held lock commits all pending SDN changes and reloads the network on every node, only when every visible pending change comes from this session's journaled edits and every node passes its dry-run and network checks.
-It keeps the lock held, and `task wait` with its journal ID follows the reload of each node and reports a partly applied result as such.
-For an SDN write, a 400, 401 or 403 that is not Proxmox's own JSON answer is uncertain, not failed.
-Neither rollback nor apply is admitted through batches.
+For `published-current` targets, `get` reads the nine pending SDN views and one node's SDN dry-run privately, and every view reports `visibility: unknown`, because Proxmox drops entries the caller cannot audit.
+Under the SDN global lock, zones of type `simple` and `vlan`, their VNets and their subnets are created, updated and deleted, and a rollback or an apply runs, each with a private preview and an exact confirmation.
+An apply commits all pending SDN changes in the cluster and reloads the network on every node, and `task wait` with its journal ID follows each node's reload.
+Every other SDN write stays refused, including through batches.
+Follow the [installed SDN guide](skills/proxmox-axi/references/sdn.md) for the procedure, its gates, uncertain results and visibility limits.
 
 ### Guest power control
 
