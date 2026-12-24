@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http'
-import type { PrivateResults } from './private-results.js'
+import { clip, type PrivateResults } from './private-results.js'
 
 export type LockRefusal = 'invalid-lock-token' | 'pending-changes' | 'modified-configuration' | 'zone-exists' | 'zone-in-use' | 'vnet-exists' |
   'vnet-has-subnets' | 'zone-change-has-subnets' | 'vlanaware-has-subnets' | 'tag-in-use' | 'tag-refused' | 'subnet-exists' | 'subnet-on-vlanaware' | 'gateway-outside-subnet'
@@ -11,6 +11,8 @@ export class Failure extends Error {
   lockRefusal?: { context: string, reason: LockRefusal, subject?: string }
   // Set only for a complete JSON answer in the Proxmox error shape, which a reverse proxy page is not.
   vendorAnswer?: true
+  // Set only before a request is handed to the network.
+  notSent?: true
 
   constructor(readonly code: string, message: string, readonly next: string, readonly exitCode = 1, readonly httpStatus?: number) {
     super(message)
@@ -101,7 +103,7 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
         }
       }
     }
-    const hint = results.redact(hints.join('; ')).slice(0, 1024)
+    const hint = clip(results.redact(hints.join('; ')), 1024)
     if (hint) failure.message += ` ${hint}`
   } catch { return failure }
   return failure

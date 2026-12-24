@@ -17,6 +17,7 @@ import { byteDescriptor, prepareTransfer } from './transfer.js'
 import { readVersion } from './transport.js'
 import { prepareDuplex } from './duplex.js'
 import { observeCommand } from './network-observation.js'
+import { hostedRun } from './hosted.js'
 
 const flags = ['--config', '--profile', '--format', '--catalogue', '--body-file', '--limit', '--fields', '--full', '--help', '--preview', '--confirm', '--wait-ms', '--journal', '--session', '--response-format', '--input-file', '--raw', '--expected-bytes', '--expected-sha256', '--view', '--offset']
 const help = {
@@ -119,7 +120,8 @@ export async function main(args: string[]): Promise<void> {
     }
     if (options.help && positional.length === 1 && ['create', 'set', 'delete', 'post', 'put', 'task'].includes(positional[0]!)) {
       const command = positional[0]!
-      output({ purpose: command === 'task' ? 'Inspect or explicitly cancel an existing task.' : 'Preview and execute one reviewed, explicitly enabled mutation.',
+      output({ purpose: command === 'task' ? 'Inspect or explicitly cancel an existing task.' : hostedRun() ? 'Preview and execute one reviewed, explicitly enabled mutation.' :
+        'Preview and execute one reviewed mutation. Every admitted write is allowed unless PROXMOX_AXI_READ_ONLY or the profile writes list refuses it, and Proxmox permissions decide.',
         usage: command === 'task' ? 'proxmox-axi task status|log|wait|cancel --api-node <node> --api-upid <UPID>' :
           `proxmox-axi ${command} <template> [--api-<parameter> <value>] --preview|--confirm <confirmation>`,
         flags: [...help.flags.filter(flag => !/^--(?:limit|fields|full|catalogue)\b/.test(flag)), '--preview (no mutation)', '--confirm <exact confirmation>',

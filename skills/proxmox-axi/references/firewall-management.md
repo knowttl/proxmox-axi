@@ -2,7 +2,7 @@
 
 Select the profile for the intended host or cluster and carry it through reads, previews, confirmation and journal inspection.
 Option reads, enable/default-policy updates and [ordered rule management](#ordered-firewall-rules) are admitted at cluster, node, QEMU and LXC scope.
-Discover each exact operation and its inputs with `schema get|set '<template>'` before enabling its mutation ID in the profile and any independent host policy.
+Discover each exact operation and its inputs with `schema get|set '<template>'` before running its mutation. A profile that lists its writes needs that mutation ID on the list.
 Node options support `enable` only; default policies at that scope are not vendor inputs.
 Cluster options support `policy_in`, `policy_out` and `policy_forward`; guest options support `policy_in` and `policy_out`.
 Use only the policies present in the selected schema: forward supports ACCEPT/DROP, while in/out also support REJECT.
@@ -62,7 +62,7 @@ proxmox-axi get '/nodes/{node}/qemu/{vmid}/firewall/rules/{pos}' --api-node '<no
 The private list includes each current position and the provider's shared rules-list digest; an empty list has no row digest.
 Positions are not stable rule identifiers.
 Read and review the current list before selecting an edit, move or deletion.
-Discover the exact operation ID and executable schema with `schema create|set|delete '<template>' --view invocation`, then grant only that mutation in the selected profile and any independent host policy.
+Discover the exact operation ID and executable schema with `schema create|set|delete '<template>' --view invocation`, then add it to the profile list when the profile lists its writes.
 Stateful rule changes inside execute batches remain refused; use a separate preview and confirmation per operation.
 
 Creation is a staged operation with a fixed integer `enable=0` that callers cannot override.
@@ -154,7 +154,7 @@ Discover definitions privately with `get '/cluster/firewall/groups'` and ordered
 Definition identities, group-rule targets and newly created or retargeted guest references must use canonical lowercase names, 2-18 characters, starting with a lowercase letter and containing only lowercase letters, digits, underscores or hyphens.
 The provider lowercases definition names when loading configuration; existing guest references retain their action spelling and have separate cleanup rules below.
 Ordinary packet actions remain uppercase `ACCEPT`, `DROP` and `REJECT`.
-Enable each exact mutation ID in the selected profile and independent host policy, and prepare the inherited private result pipe before reading plans or confirming writes.
+Add each exact mutation ID to the profile list when the profile lists its writes, and prepare the inherited private result pipe before reading plans or confirming writes.
 Optional definition-creation comments use the existing body-file SecretRef convention; literal comments are refused.
 
 Create an empty definition and a staged rule through separate previews:

@@ -82,6 +82,19 @@ test('discovery retains every release route and its exact vendor parameters', as
   verifyDiscovery(JSON.parse(await readFile(new URL('../inventory.json', import.meta.url), 'utf8')), catalogues, contracts, policy)
 })
 
+test('every inventory operation is labelled read only when its review says read, and anything else counts as a write', async () => {
+  const inventory = JSON.parse(await readFile(new URL('../inventory.json', import.meta.url), 'utf8')) as { operations: { method: string, path: string, access: string }[] }
+  const { contracts } = JSON.parse(await readFile(new URL('../dist/contracts.json', import.meta.url), 'utf8')) as { contracts: { method: string, path: string, policy: { effect: string } }[] }
+  assert.equal(inventory.operations.length, 681)
+  for (const operation of inventory.operations) {
+    const variants = contracts.filter(contract => contract.method === operation.method && contract.path === operation.path)
+    assert.ok(variants.length)
+    assert.equal(operation.access, variants.every(variant => variant.policy.effect === 'read') ? 'read' : 'write', `${operation.method} ${operation.path}`)
+  }
+  assert.equal(inventory.operations.find(operation => operation.method === 'GET' && operation.path === '/access')?.access, 'write', 'an unreviewed read route counts as a write')
+  assert.equal(inventory.operations.find(operation => operation.method === 'GET' && operation.path === '/nodes')?.access, 'read')
+})
+
 test('canonical path preserves the task identifier while encoding it once', () => {
   const contract = selectContract('GET', '/nodes/{node}/tasks/{upid}/status', 'legacy-8.2.7')
   assert.equal(buildPath(contract, { node: 'pve-test', upid: 'UPID:pve-test:1:2:3:vzdump:100:synthetic@pve:' }),

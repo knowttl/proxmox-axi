@@ -14,7 +14,9 @@ Agents need a bounded, predictable way to inspect a cluster without scraping ven
 Only reviewed operations are callable.
 Ordinary inventory reads, controlled mutations and selected credential/session setup routes have reviewed admission policy.
 Other operations remain discoverable but uncallable until their effects, transport and secret handling are reviewed.
-Writes are disabled by default and need a named operation permission plus an exact, single-use confirmation.
+Every admitted write works without a setting, and the account's Proxmox permissions decide what it may change.
+`PROXMOX_AXI_READ_ONLY=true` refuses every write, and a profile `writes.operations` list restricts writes to exactly the listed operations.
+Every write still needs a preview and an exact, single-use confirmation.
 Hosted verification uses an explicitly approved, unmerged temporary admission fixture; stock Artium remains unsupported.
 Managed transfers and console/migration duplex transports use private inherited byte channels, with metadata-only ordinary output.
 The [S4 contract](docs/s4-contract.md) defines private results and caller-managed memory sessions.
@@ -209,7 +211,7 @@ proxmox-axi get '/nodes/{node}/qemu/{vmid}/firewall/options' --api-node '<node>'
 proxmox-axi set '/nodes/{node}/qemu/{vmid}/firewall/options' --api-node '<node>' --api-vmid 100 --api-enable 1 --api-policy_in DROP --api-policy_out ACCEPT --api-digest '<digest>' --profile '<profile>' --preview
 ```
 
-Enable the exact mutation ID in the selected profile and any independent host policy, inspect the target/settings and preview `warnings`, then repeat the exact request with `--confirm '<confirmation>'`.
+If the profile lists its writes, add the exact mutation ID to that list. Inspect the target/settings and preview `warnings`, then repeat the exact request with `--confirm '<confirmation>'`.
 Firewall changes can cut off management access; review management allowances and recovery access before confirming.
 See the [installed firewall guide](skills/proxmox-axi/references/firewall-management.md) for supported scopes and inputs, read projection, warning meanings, digest handling, filtering prerequisites, verification and recovery.
 For provider filtering and backend behavior, see the [Proxmox firewall documentation](https://github.com/proxmox/pve-docs/blob/master/pve-firewall.adoc).
@@ -263,7 +265,7 @@ Neither rollback nor apply is admitted through batches.
 
 QEMU and LXC support guest `start`, `shutdown`, `stop`, `reboot`, `suspend` and `resume` through `create '/nodes/{node}/<qemu-or-lxc>/{vmid}/status/<action>'`.
 QEMU also supports `reset`; neither pinned LXC catalogue has a reset endpoint.
-Enable only the needed operation IDs in the selected profile and any independent host policy, then preview and confirm the exact guest request:
+Preview and confirm the exact guest request. A profile that lists its writes needs these operation IDs on the list:
 
 ```sh
 proxmox-axi create '/nodes/{node}/qemu/{vmid}/status/shutdown' --api-node '<node>' --api-vmid 100 --api-timeout 60 --api-forceStop 0 --profile '<profile>' --preview
@@ -475,10 +477,14 @@ Only reviewed managed backup sources are admitted; force overwrite, raw host pat
   Unresolved policy fields deny invocation, and changing a capture never admits new operations automatically.
 - Writes cover [QEMU creation and cloning](#create-and-clone-qemu-guests), [LXC creation and cloning](#create-and-clone-lxc-guests), [backup restoration](#restore-guest-backups), [confirmed guest execution and status retrieval](#confirmed-guest-execution), [guest power operations](#guest-power-control), guest destruction, [selected guest configuration settings](#guest-configuration-and-compute-settings), [managed disk attachments](#manage-disk-attachments), growth-only guest disk resize, [reviewed firewall management](skills/proxmox-axi/references/firewall-management.md), pool management, task cancellation, node execute batches, [media uploads and catalogue installation](#discover-and-install-guest-media), [guest backups](#guest-backups) and the reviewed credential/session setup operations.
   Effectful CIFS/PBS scans use the same preview and confirmation policy even though their vendor method is GET.
-- Inspect `schema get|create|set|delete <template>` and the generated `write-policy.json` before enabling an operation.
-- Enable an operation by adding its ID to the selected file profile: `writes: { "operations": ["<operation-id>"] }`.
-  Environment-only profiles cannot enable writes.
-- Hosted use needs the host's independent `hostWrites` policy with `allowWrites: true` and the exact operation IDs.
+- Inspect `schema get|create|set|delete <template>` and the generated `write-policy.json` before running an operation.
+  Each operation in `inventory.json` carries `access: read` or `access: write`, and an operation without a reviewed read effect counts as a write.
+- Without a setting, every admitted write is allowed for file and environment profiles, and Proxmox permissions decide.
+- `PROXMOX_AXI_READ_ONLY=true` (or `1`) refuses every write, whatever the profile says.
+- A file profile with `writes: { "operations": ["<operation-id>"] }` allows only the listed operations, and an empty list allows none.
+  A profile without `writes` allows every admitted write.
+- A hosted run keeps the earlier defaults: a profile without `writes` allows no write there, and the host's independent `hostWrites` policy must also list each operation.
+  `PROXMOX_AXI_HOSTED=1`, `PROXMOX_AXI_HOST_OPERATIONS` or `PROXMOX_AXI_ACTOR` marks a hosted run.
   Host policy never replaces the profile's own permissions.
   The host supplies its authenticated caller and credential revision, and callers cannot override those bindings or the persistent journal path.
 - `--preview` may perform bounded version reads and [ordered-rule state reads](skills/proxmox-axi/references/firewall-management.md#ordered-firewall-rules) but sends no business mutation.
@@ -497,7 +503,7 @@ proxmox-axi journal reconcile '<intent-id>' --profile lab
 ### Execute batches
 
 An execute batch resolves every ordered node-relative child to its reviewed operation and schema before any wrapper transmission.
-Every child requires tool and host permission, including nested batches.
+Every child passes the same read/write choice as a direct call, including nested batches, and a hosted run also needs host permission for each child.
 Limits are 64 total operations, four nesting levels and 32768 bytes per commands string.
 Any failed child makes the batch fail, with partial outcomes retained and no assumed rollback.
 
@@ -520,6 +526,9 @@ Any failed child makes the batch fail, with partial outcomes retained and no ass
 - `task cancel` requires its own preview and exact confirmation, using the same operation permission as deleting the task route.
 - Lost responses and crashes remain uncertain, with no automatic mutation retry.
   HTTP 400, 401 and 403 refusals mark the intent failed and include bounded, sanitized parameter or permission hints when recognized.
+  Outside a hosted run, a 401 or 403 answer in Proxmox's own JSON shape to the change request says that Proxmox refused it and nothing was changed.
+  Outside a hosted run, a change request that fails before it reaches the network, such as a refused connection or TLS failure, is reported and journaled as `not-sent`.
+  An SDN write keeps the uncertain outcome there, because its session checks treat every outcome except a failure as possibly applied.
   A refused batch wrapper leaves all its descendants `not-sent`, including nested batches.
 - `journal reconcile` can observe reviewed direct configuration or status fields, or inspect retained UPIDs.
   QEMU and LXC configuration checks apply [numeric response normalization](#output-and-exit-codes) before comparing fields such as `cpulimit`, including in batch children.
@@ -534,6 +543,9 @@ Token values never arrive through command arguments.
 `axi-credential.schema.json` rejects unknown fields and inline secrets.
 The tool never reads other clients' configuration or writes credential files.
 Protected values remain in private result and byte channels and never enter ordinary output.
+Secrets Proxmox returns, such as new API token secrets, TFA seeds and recovery keys, session tickets and console tickets, reach only the private result channel, so there is no `showSecrets` setting.
+The tool's own token, ticket, CSRF token and one-time code are hidden in every output, also percent-encoded in any hex case or RFC 3986 form, JSON-escaped with or without escaped slashes, and as base64 or base64url at each byte alignment.
+Overlapping forms are hidden together.
 Only provider free text is scanned; generated metadata and binary messages retain their reviewed channels.
 
 ## Configuration
@@ -552,6 +564,8 @@ The default environment profile reads:
 | `PROXMOX_AXI_CONFIG` | Config file path |
 | `PROXMOX_AXI_PROFILE` | File profile name |
 | `PROXMOX_AXI_WRITE_LOG` | Host-owned write journal path |
+| `PROXMOX_AXI_READ_ONLY` | `true` or `1` refuses every write |
+| `PROXMOX_AXI_HOSTED` | `1` or `true` marks a run hosted by Artium, which keeps the earlier write defaults |
 
 API token profiles use `auth: "api-token"`, an HTTPS `origin`, a full `tokenId` and an optional token SecretRef.
 A SecretRef is exactly `{ "env": "VARIABLE_NAME" }` or `{ "file": "/absolute/protected/path" }`.

@@ -4,6 +4,7 @@ import { Failure } from './errors.js'
 import { readPrivateFile } from './private-file.js'
 import { PrivateResults } from './private-results.js'
 import validateProfileSchema from './profile-validator.js'
+import { validateHosted } from './hosted.js'
 
 export type SecretRef = { env: string } | { file: string }
 interface Profile { auth: 'api-token' | 'ticket' | 'password', origin: string, tokenId?: string, userId?: string, token?: SecretRef,
@@ -17,7 +18,8 @@ export interface Credentials {
   csrf?: string
   otp?: string
   results: PrivateResults
-  writeOperations: string[]
+  // Absent when the profile has no writes list, which is a different setting from an empty list.
+  writeOperations?: string[]
   ca?: string
   certificatePin?: Profile['certificatePin']
   diagnostics: { profile: string, source: string, tokenSource: string }
@@ -75,6 +77,7 @@ export async function listProfiles(config?: string): Promise<{ name: string, def
 export async function resolveCredentials(selection: { config?: string, profile?: string, verifyAcl?: boolean }): Promise<Credentials> {
   const env = process.env
   if (env.PROXMOX_AXI_READ_ONLY !== undefined && !/^(1|0|true|false)$/i.test(env.PROXMOX_AXI_READ_ONLY)) throw invalid()
+  validateHosted()
   const selected = selection.profile ?? env.PROXMOX_AXI_PROFILE
   if (selected !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(selected)) throw invalid()
   let profile: unknown
@@ -125,7 +128,7 @@ export async function resolveCredentials(selection: { config?: string, profile?:
   const ca = profile.caBundle ? await readPrivateFile(profile.caBundle, false, selection.verifyAcl) : undefined
   return { auth: profile.auth, origin: origin.origin, tokenId: (profile.auth === 'api-token' ? profile.tokenId : profile.userId)!, token,
     ...(csrf ? { csrf } : {}), ...(otp ? { otp } : {}), results,
-    writeOperations: profile.writes?.operations ?? [], ...(ca ? { ca } : {}),
+    ...(profile.writes ? { writeOperations: profile.writes.operations } : {}), ...(ca ? { ca } : {}),
     ...(profile.certificatePin ? { certificatePin: profile.certificatePin } : {}),
     diagnostics: { profile: name, source, tokenSource } }
 }

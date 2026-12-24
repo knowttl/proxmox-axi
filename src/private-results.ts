@@ -15,13 +15,71 @@ export interface ResultBinding {
   credentialRevision: string
 }
 
+const MARKER = '[REDACTED]'
+// Base64 cores of shorter values are too short to tell apart from ordinary text.
+const MIN_ENCODED = 8
+
+// The base64 and base64url text of a value at each of the three byte alignments, without the edge characters that depend on its neighbours.
+function encodedCores(secret: string): string[] {
+  const bytes = Buffer.from(secret)
+  if (bytes.length < MIN_ENCODED) return []
+  return [0, 1, 2].flatMap(offset => {
+    const core = Buffer.concat([Buffer.alloc(offset), bytes]).toString('base64')
+      .slice(Math.ceil(offset * 8 / 6), Math.floor((offset + bytes.length) * 8 / 6))
+    return [core, core.replaceAll('+', '-').replaceAll('/', '_')]
+  })
+}
+
+function secretForms(secret: string): string[] {
+  const json = JSON.stringify(secret).slice(1, -1)
+  // RFC 3986 also escapes the characters encodeURIComponent leaves alone, and a lone surrogate has no URI form.
+  const uri = secret.isWellFormed() ? [encodeURIComponent(secret), encodeURIComponent(secret).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)] : []
+  const forms = [secret, json, ...uri, new URLSearchParams({ v: secret }).toString().slice(2),
+    Buffer.from(secret).toString('base64'), Buffer.from(secret).toString('base64url'), ...encodedCores(secret)]
+  // JSON encoders may escape the slash, and a JSON string can carry any form escaped once more.
+  return [...new Set(forms.flatMap(form => [form, form.replaceAll('/', '\\/'), ...form.isWellFormed() ? [encodeURIComponent(form)] : []]).flatMap(form => [form, JSON.stringify(form).slice(1, -1)]))]
+}
+
+// A form whose percent escapes match with their hex digits in any case and every other character exactly.
+// The search starts from the longest part without such digits, so the text itself is never rewritten to match.
+interface Form { text: string, anyCase: Set<number>, anchor: string, offset: number }
+
+function compileForm(text: string): Form {
+  const anyCase = new Set<number>()
+  for (const { index } of text.matchAll(/%[0-9a-f]{2}/gi)) for (const at of [index + 1, index + 2]) if (/[a-f]/i.test(text[at]!)) anyCase.add(at)
+  let offset = 0, length = 0
+  for (let start = 0, at = 0; at <= text.length; at++) {
+    if (at < text.length && !anyCase.has(at)) continue
+    if (at - start > length) { offset = start; length = at - start }
+    start = at + 1
+  }
+  return { text, anyCase, anchor: text.slice(offset, offset + length), offset }
+}
+
+function formAt(text: string, at: number, form: Form): boolean {
+  if (at < 0 || at + form.text.length > text.length) return false
+  for (let index = 0; index < form.text.length; index++) {
+    const found = text[at + index]!, wanted = form.text[index]!
+    if (found !== wanted && !(form.anyCase.has(index) && found.toLowerCase() === wanted.toLowerCase())) return false
+  }
+  return true
+}
+
+/** Cuts text to at most limit characters without splitting a marker. */
+export function clip(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  const start = text.lastIndexOf(MARKER, limit)
+  return text.slice(0, start >= 0 && start + MARKER.length > limit ? start : limit)
+}
+
 // A frame is a four-byte unsigned big-endian length followed by UTF-8 JSON.
 // The inherited descriptor belongs to the caller; it is never opened by pathname.
 export class PrivateResults {
   private readonly secrets = new Set<string>()
+  private forms: Form[] | undefined
 
   register(value: unknown): void {
-    if (typeof value === 'string' && value) this.secrets.add(value)
+    if (typeof value === 'string' && value) { this.secrets.add(value); this.forms = undefined }
     else if (Array.isArray(value)) for (const item of value) this.register(item)
     else if (value && typeof value === 'object') for (const item of Object.values(value)) this.register(item)
   }
@@ -34,18 +92,37 @@ export class PrivateResults {
     }
   }
 
+  // Every form is found on the original text first, so overlapping forms are hidden together and leave no part visible.
   redact(text: string): string {
-    for (const secret of [...this.secrets].sort((a, b) => b.length - a.length)) {
-      for (const form of [secret, encodeURIComponent(secret), new URLSearchParams({ v: secret }).toString().slice(2),
-        JSON.stringify(secret).slice(1, -1), Buffer.from(secret).toString('base64'), Buffer.from(secret).toString('base64url')]) text = text.replaceAll(form, '[REDACTED]')
+    this.forms ??= [...new Set([...this.secrets].flatMap(secretForms))].sort((a, b) => a.length - b.length).map(compileForm)
+    let reach: Int32Array | undefined
+    for (const form of this.forms) {
+      if (form.text.length > text.length) break
+      for (let at = text.indexOf(form.anchor, form.offset); at !== -1; at = text.indexOf(form.anchor, at + 1)) {
+        const start = at - form.offset
+        if (form.anyCase.size && !formAt(text, start, form)) continue
+        reach ??= new Int32Array(text.length)
+        reach[start] = Math.max(reach[start]!, start + form.text.length)
+      }
     }
-    return text
+    if (!reach) return text
+    let result = '', from = 0
+    for (let at = 0; at < text.length; at++) {
+      if (!reach[at]) continue
+      result += text.slice(from, at) + MARKER
+      let end = reach[at]!
+      // The marker stands for the whole merged run, whose end grows while later forms start inside it.
+      for (let next = at + 1; next < end; next++) if (reach[next]! > end) end = reach[next]!
+      from = end
+      at = end - 1
+    }
+    return result + text.slice(from)
   }
 
   sanitize(value: unknown): unknown {
     if (typeof value === 'string') return this.redact(value)
     if (Array.isArray(value)) return value.map(item => this.sanitize(item))
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, this.sanitize(item)]))
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [this.redact(key), this.sanitize(item)]))
     return value
   }
 

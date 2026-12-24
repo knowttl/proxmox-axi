@@ -4,6 +4,7 @@ import type { Credentials } from './credentials.js'
 import { executeRequest, readVersion } from './transport.js'
 import { readPrivateFile } from './private-file.js'
 import { Failure, httpFailure } from './errors.js'
+import { hostedRun } from './hosted.js'
 import { Journal, publicChildren, reconciliationValue, type JournalRecord } from './journal.js'
 import { resultBinding } from './private-results.js'
 import { prepareRules, verifyRules } from './firewall-rules.js'
@@ -17,17 +18,23 @@ interface Invocation {
   revisions: unknown[]
 }
 
-function denied(): Failure {
-  return new Failure('WRITE_DISABLED', 'The exact operation is not enabled by both applicable policies.', 'Enable only the required operation IDs in the selected profile and independent host policy.')
+function denied(reason: 'contract' | 'read-only' | 'profile' | 'host' = 'contract'): Failure {
+  if (hostedRun()) return new Failure('WRITE_DISABLED', 'The exact operation is not enabled by both applicable policies.', 'Enable only the required operation IDs in the selected profile and independent host policy.')
+  return reason === 'read-only' ? new Failure('WRITE_DISABLED', 'PROXMOX_AXI_READ_ONLY refuses every write.', 'Unset PROXMOX_AXI_READ_ONLY or set it to false to write.') :
+    reason === 'profile' ? new Failure('WRITE_DISABLED', 'The selected profile lists its writes, and this operation is not on the list.', 'Add the operation ID to writes.operations, or remove writes to allow every admitted write.') :
+      new Failure('WRITE_DISABLED', 'The operation is not an admitted write.', 'Inspect the operation schema and policy before requesting admission.')
 }
 
+// Without a setting every admitted write is allowed and Proxmox permissions decide. A hosted run keeps the earlier default, where a profile without a list allows none.
 function checkPolicy(credentials: Credentials, contract: Contract): void {
   if (!contract.callable || !['write', 'batch', 'read'].includes(contract.policy.effect)) throw denied()
-  if (!credentials.writeOperations.includes(contract.id) || /^(true|1)$/i.test(process.env.PROXMOX_AXI_READ_ONLY ?? '')) throw denied()
+  if (/^(true|1)$/i.test(process.env.PROXMOX_AXI_READ_ONLY ?? '')) throw denied('read-only')
+  const listed = credentials.writeOperations ?? (hostedRun() ? [] : undefined)
+  if (listed && !listed.includes(contract.id)) throw denied('profile')
   if (process.env.PROXMOX_AXI_HOST_OPERATIONS !== undefined || process.env.PROXMOX_AXI_ACTOR !== undefined) {
     let operations: unknown
-    try { operations = JSON.parse(process.env.PROXMOX_AXI_HOST_OPERATIONS ?? 'null') } catch { throw denied() }
-    if (!Array.isArray(operations) || !operations.every(id => typeof id === 'string') || !operations.includes(contract.id)) throw denied()
+    try { operations = JSON.parse(process.env.PROXMOX_AXI_HOST_OPERATIONS ?? 'null') } catch { throw denied('host') }
+    if (!Array.isArray(operations) || !operations.every(id => typeof id === 'string') || !operations.includes(contract.id)) throw denied('host')
   }
   if (contract.allowtoken === 0 && credentials.auth === 'api-token') throw new Failure('AUTH_SESSION_REQUIRED', 'This operation forbids API tokens.', 'Select an authorized user-session profile.')
 }
@@ -236,6 +243,12 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, credentials.origin, data as string)
     if (privateResult(call) && !options.transport) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), data)
   } catch (error) {
+    // Outside a hosted run, a change request that never reached the network is known not to be applied.
+    // SDN session checks read every status other than failed as possibly applied, so SDN writes keep the uncertain outcome.
+    if (error instanceof Failure && error.notSent && !options.transport && !hostedRun() && call.contract.policy.stateBinding?.kind !== 'sdn') {
+      await saveOutcome({ status: 'not-sent', children: call.children.map(notSent) })
+      throw new Failure(error.code, `${error.message} The change request was not sent, and journal ${id} records it as not sent.`, error.next, error.exitCode)
+    }
     // Authentication, permission, validation and exact SDN lock refusals prove this request was not applied.
     const refusal = sdnRefusal(call.contract, error, sdn?.plan)
     if (refusal) {
@@ -247,6 +260,10 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     const foreign = sdnWrite && error instanceof Failure && error.httpStatus !== undefined && !error.vendorAnswer
     if (error instanceof Failure && [400, 401, 403].includes(error.httpStatus ?? 0) && !foreign) {
       await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
+      // Proxmox checks authentication and the route permission before the handler runs, and only its own JSON answer proves that it did.
+      if (!sdnWrite && !options.transport && !hostedRun() && error.vendorAnswer && error.httpStatus !== 400) {
+        throw new Failure(error.code, `${error.message} Proxmox refused the request, so nothing was changed.`, error.next, error.exitCode, error.httpStatus)
+      }
       if (!sdnWrite) throw error
       // Proxmox checks authentication, parameters and the route permission before the SDN handler runs.
       const privilege = error.httpStatus === 403 ? documentedPrivilege(call.contract) : undefined

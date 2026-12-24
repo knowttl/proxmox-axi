@@ -231,7 +231,7 @@ export async function exerciseWriteJourney(options: Journey): Promise<void> {
       mode = 'success'
     }
     await profile([])
-    await invoke('AC-WRITE/tool-default-off', [...start, '--preview'], { code: 1, error: 'WRITE_DISABLED' })
+    await invoke('AC-WRITE/tool-empty-list', [...start, '--preview'], { code: 1, error: 'WRITE_DISABLED' })
     await profile()
     if (options.hosted) {
       await options.hosted.configure(origin, ids, ids, false)

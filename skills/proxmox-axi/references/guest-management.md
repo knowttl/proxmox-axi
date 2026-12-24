@@ -6,7 +6,7 @@ Read `/nodes/{node}/qemu/{vmid}/status/current` or its LXC equivalent for ordina
 ## Guest power control
 
 Guest power actions use POST, exposed as `create '/nodes/{node}/qemu/{vmid}/status/<action>'` or the corresponding LXC template.
-Discover each operation's ID and inputs with `schema create '<template>'` before granting it in the selected profile and any independent host policy.
+Discover each operation's ID and inputs with `schema create '<template>'` before running it. A profile that lists its writes needs the operation ID on the list.
 Carry that profile, node and VMID through preview, confirmation and task observation.
 Guest power grants do not authorize node power-off/reboot or node shell access.
 
@@ -155,7 +155,7 @@ Use a private configuration digest for concurrent-change protection and inspect 
 
 ## QEMU creation and template cloning
 
-Inspect `schema create '/nodes/{node}/qemu'` or `schema create '/nodes/{node}/qemu/{vmid}/clone'` for the selected operation and enable only its operation ID in the selected profile and any independent host policy.
+Inspect `schema create '/nodes/{node}/qemu'` or `schema create '/nodes/{node}/qemu/{vmid}/clone'` for the selected operation. A profile that lists its writes needs its operation ID on the list.
 Choose a VMID using the cluster's nextid read or explicit inventory; a free-ID read is an observation, never a reservation.
 Create with required node/VMID and the reviewed compute, managed disk, NIC, boot, agent and cloud-init settings described above.
 Basic create-only inputs include `bios`, `scsihw`, `ostype`, `pool` and optional `start` from the selected vendor schema.
@@ -179,7 +179,7 @@ If provisioning delivery is uncertain, inspect the journal and retained task rat
 
 ## LXC creation and template cloning
 
-Inspect `schema create '/nodes/{node}/lxc'` or `schema create '/nodes/{node}/lxc/{vmid}/clone'` and enable only the selected operation ID in the profile and any independent host policy.
+Inspect `schema create '/nodes/{node}/lxc'` or `schema create '/nodes/{node}/lxc/{vmid}/clone'` for the selected operation. A profile that lists its writes needs its operation ID on the list.
 Create with required node, VMID and `ostemplate` using an existing managed template volume such as `local:vztmpl/base.tar.zst`.
 Template filenames may end in `.tar.zst`, `.tar.xz` or `.tar.gz`; for backup archives, use the [restore workflow](#restore-guest-backups).
 Creation always sends `unprivileged=1`, including when omitted; explicitly requesting a privileged container is refused before provider access.
@@ -238,7 +238,7 @@ For saved-snapshot details, use `get .../snapshot/{snapname}/config` with `--api
 Snapshot configuration can include credentials, descriptions and protected settings, so it never goes to ordinary output.
 The `get .../snapshot/{snapname}` command index exposes command names only; it does not grant permission to execute those commands.
 
-Inspect the selected schema and enable only each required write operation ID in the profile and any independent host policy.
+Inspect the selected schema. A profile that lists its writes needs each required write operation ID on the list.
 Preview `create .../snapshot` with `--api-snapname '<snapshot>'` and optional single-line description; QEMU also accepts `--api-vmstate 1` to include RAM.
 Snapshot names begin with an ASCII letter, contain only letters, digits, dots, underscores or hyphens, and are at most 40 characters.
 Provider storage and guest-state restrictions still apply; snapshots are not independent backups.
@@ -357,7 +357,7 @@ Generic agent command dispatch, file writes, password changes, freeze/thaw, trim
 ## Confirmed guest execution
 
 Use only for an explicitly authorized program inside the selected QEMU guest; it runs with the guest-agent service's privileges, which can be administrative.
-Enable the exact POST `/nodes/{node}/qemu/{vmid}/agent/exec` and GET `/nodes/{node}/qemu/{vmid}/agent/exec-status` operation IDs in the selected profile and any independent host policy.
+A profile that lists its writes needs the exact POST `/nodes/{node}/qemu/{vmid}/agent/exec` and GET `/nodes/{node}/qemu/{vmid}/agent/exec-status` operation IDs on the list.
 The provider requires `VM.GuestAgent.Unrestricted` in the current catalogue or `VM.Monitor` in the legacy catalogue.
 Both routes are write effects with separate exact previews and confirmations, including GET status retrieval because it reaps completed processes and their captured metadata.
 
