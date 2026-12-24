@@ -1,8 +1,9 @@
 # Design: SDN zone, VNet and subnet changes and SDN apply
 
 Status: approved by the owner for phased implementation, for [issue 74](https://github.com/knowttl/proxmox-axi/issues/74), with the recommended option of D1 to D8 and the owner's access decision D9.
-The pending view reads, the lock and its release, zone, VNet and subnet edits, rollback and apply are admitted through phase C.
+All phases, A to D, have landed: the pending view reads, the lock and its release, zone, VNet and subnet edits, rollback and apply are admitted, and the README and the skill guide match them.
 Every other SDN write stays refused, including through batches.
+Every check ran offline against loopback fakes, and no live Proxmox cluster was part of them.
 
 ## Sources
 
@@ -306,7 +307,7 @@ Every pending view result carries `visibility: unknown`, for every account.
 The dry-run is computed from the full configuration for one node, so it is not filtered.
 The native dependency checks run on the full configuration and stay authoritative, so a hidden VNet still blocks a zone delete.
 Their error text may name hidden objects, and `responseFailure` in `src/errors.ts` drops free-form provider text instead of printing it.
-The caller sees the HTTP status, the error code, any permission hint with its path redacted unless it is `/`, and field validation hints from a fixed list of reasons.
+The caller sees the HTTP status, the error code, the permission hint of a Proxmox answer with its path redacted unless it is `/`, and field validation hints from a fixed list of reasons.
 The cluster node list for apply comes from the cluster status read, and apply is refused if any node's dry-run or network observation fails.
 The reload task reloads every node of the corosync node list, online or not, after a quorum check (`API/SDN.pm:340-345`).
 The cluster status lists the same nodes with their online state, and its cluster entry counts them, offline nodes included.
@@ -400,7 +401,8 @@ The content of each row keeps its order, because route-map and prefix-list entri
 
 Zone, VNet and subnet configurations, pending views and dry-run diffs are private and use the existing private result channel.
 Free-form provider error text is dropped by `src/errors.ts` and reaches neither channel.
-A permission hint keeps its privilege, and its path is redacted unless it is `/`.
+A permission hint from a Proxmox answer keeps its privilege, and its path is redacted unless it is `/`.
+The documented privilege that the tool adds names the path template of the vendored contract, such as `/sdn/zones/{zone}`, never an object ID.
 The lock token is a protected result, because whoever holds it can edit and apply.
 Later operations take it through a SecretRef, and it never enters the journal or ordinary output.
 Object IDs stay public metadata, under the existing protected-result rules.
