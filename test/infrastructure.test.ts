@@ -226,6 +226,26 @@ test('infrastructure discovery through named profiles', async t => {
       override = undefined
     })
   }
+  await t.test('the generated task fields keep their names when the credential equals one of them', async () => {
+    const root = new URL('../../', import.meta.url)
+    const { taskOperation } = await import(new URL('dist/tasks.js', root).href) as typeof import('../src/tasks.js')
+    const { PrivateResults } = await import(new URL('dist/private-results.js', root).href) as typeof import('../src/private-results.js')
+    const upid = 'UPID:node-a:00000001:00000002:00000003:qmstart:100:synthetic@pve:'
+    const status = { id: '100', node: 'node-a', pid: 1, pstart: 2, starttime: 3, status: 'stopped', exitstatus: 'OK', type: 'qmstart', upid, user: 'synthetic@pve' }
+    const server = createServer(tls, (request, response) => response.end(JSON.stringify({ data: request.url!.includes('/log') ? [{ n: 1, t: 'processState a t n' }] : status })))
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      for (const [secret, text] of [['processState', '[REDACTED] a t n'], ['t', 'processS[REDACTED]a[REDACTED]e a [REDACTED] n']] as const) {
+        const results = new PrivateResults()
+        results.registerOwn(secret)
+        const operation = (command: string) => taskOperation({ auth: 'api-token', origin: `https://127.0.0.1:${(server.address() as AddressInfo).port}`,
+          tokenId: 'synthetic@pve!test', token: secret, ca: tls.cert.toString(), results, writeOperations: [],
+          diagnostics: { profile: 'test', source: 'test', tokenSource: 'test' } }, command, { node: 'node-a', upid }, 6000)
+        assert.deepEqual(Object.keys((await operation('status')).data as object), ['processState', ...Object.keys(status).filter(name => name !== 'status')])
+        assert.deepEqual((await operation('log')).data, [{ n: 1, t: text }])
+      }
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
+  })
   await t.test('task wait retains its observation when the final request times out before the clock advances', async t => {
     const root = new URL('../../', import.meta.url)
     const { taskOperation } = await import(new URL('dist/tasks.js', root).href) as typeof import('../src/tasks.js')

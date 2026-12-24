@@ -17,9 +17,12 @@ Broken delivery after transmission returns an uncertain result; for a confirmed 
 
 SecretRef-resolved input values and newly returned protected values are registered before releasing public provider content.
 Provider content is scanned/redacted across raw, URL-encoded, JSON-escaped and base64 forms after response chunks are assembled.
-Only SecretRef-resolved inputs and minted credentials, challenges and recovery values are registered as protected values.
+The tool's own token, ticket, CSRF token, password and one-time code are registered separately and hidden in every form that the README redaction section lists.
+Besides them, only SecretRef-resolved inputs and minted credentials, challenges and recovery values are registered as protected values.
 Provider identifiers, users and status words are public metadata and are never registered as secrets.
-Object keys and generated protocol metadata, including status words and confirmation tokens, stay outside the value scanner.
+Generated object keys and protocol metadata, including status words and confirmation tokens, stay outside the value scanner.
+Provider object keys are scanned only for the tool's own credential, and only when it has at least eight bytes, so a short value never renames a field.
+Hidden provider keys that would become equal get a number, so no key replaces another one.
 Those fields and durable journal records exclude protected inputs and results by construction.
 This preserves usable confirmations and status fields when an operation password happens to equal `a` or `success`.
 Provider-derived free text remains subject to scanning and redaction.

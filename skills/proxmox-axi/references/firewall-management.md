@@ -118,7 +118,7 @@ A matching rule or position alone does not prove which writer created it.
 Both catalogues support cluster, QEMU and LXC scopes at `/cluster/firewall` and `/nodes/{node}/<qemu-or-lxc>/{vmid}/firewall`.
 Neither catalogue exposes node-local aliases or IP sets.
 Use the existing private result pipe for complete reads and confirmed null write results; names and CIDR path identities must be non-secret identifiers.
-Discover exact operation IDs and inputs with `schema create|set|delete <template>`, enable their profile/host grants, and preview then confirm each exact request.
+Discover exact operation IDs and inputs with `schema create|set|delete <template>`, add each exact mutation ID to the profile list when the profile lists its writes, and preview then confirm each exact request.
 Changes can alter referencing rules, guest IP filtering and management access; inspect those dependencies before confirming, including special `ipfilter-netN` sets.
 
 Use `get .../aliases` and `get .../aliases/{name}` for private alias discovery.

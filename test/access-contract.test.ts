@@ -26,12 +26,19 @@ test('one read and write choice, with hosted runs keeping the earlier defaults',
   const caFile = join(scratch, 'server.crt'), config = join(scratch, 'config.json'), log = join(scratch, 'writes.log')
   await writeFile(caFile, await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url)), { mode: 0o600 })
   let mode = 'success', connections = 0, failConnection = 0
+  const guest: Record<string, string> = {}
   const mutations: string[] = []
   const server = createServer({ key: await readFile(new URL('../../test/fixtures/localhost-key.pem', import.meta.url)), cert: await readFile(caFile) }, async (request, response) => {
     const path = new URL(request.url!, 'https://fake.invalid').pathname
     if (path.endsWith('/version')) { response.end(JSON.stringify({ data: { version: '8.2.7', release: mode === 'echo' ? echoed : 'synthetic', repoid: 'synthetic' } })); return }
     for await (const _chunk of request) { /* drain */ }
     mutations.push(`${request.method} ${path}`)
+    if (mode === 'partial-403') {
+      // Like a Proxmox guest update that stages one deletion and then lacks the privilege for the next one.
+      delete guest.net0
+      response.writeHead(403, { 'Content-Type': 'application/json;charset=UTF-8' }).end(JSON.stringify({ data: null, message: 'Permission check failed (/vms/100, VM.Config.Disk)\n' }))
+      return
+    }
     if (mode === 'vendor-403') { response.writeHead(403, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: null, message: 'Permission check failed (/pool/synthetic-pool, Pool.Allocate)' })); return }
     if (mode === 'vendor-401') { response.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({})); return }
     if (mode === 'proxy-403') { response.writeHead(403, { 'Content-Type': 'text/html' }).end('<html>forbidden</html>'); return }
@@ -120,6 +127,24 @@ test('one read and write choice, with hosted runs keeping the earlier defaults',
     assert.equal(refused.preview.value.error.message, hostedText)
   })
 
+  await t.test('every hosted marker needs the host list, also when the profile lists the write', async () => {
+    await profile([id('POST', '/pools')])
+    const granted = JSON.stringify([id('POST', '/pools')])
+    for (const marker of [{ PROXMOX_AXI_HOSTED: '1' }, { PROXMOX_AXI_ACTOR: 'actor-a' }]) {
+      for (const list of [undefined, '[]', '', 'null', '{}', `[${JSON.stringify(id('POST', '/pools'))},1]`, JSON.stringify([id('DELETE', '/pools')])]) {
+        const refused = await write({ ...marker, ...(list === undefined ? {} : { PROXMOX_AXI_HOST_OPERATIONS: list }) } as Record<string, string>)
+        assert.equal(refused.preview.value.error?.message, hostedText, `${JSON.stringify(marker)} ${list}`)
+        assert.equal(refused.mutated, 0)
+      }
+    }
+    // A confirmation made outside a hosted run gives no way around the host list either.
+    const preview = await run([...pool, '--preview'])
+    const before = mutations.length
+    assert.equal((await run([...pool, '--confirm', preview.value.confirmation], { PROXMOX_AXI_HOSTED: '1' })).value.error.message, hostedText)
+    assert.equal(mutations.length, before)
+    assert.equal((await write({ PROXMOX_AXI_HOSTED: '1', PROXMOX_AXI_HOST_OPERATIONS: granted })).confirmed?.value.status, 'success')
+  })
+
   await t.test('PROXMOX_AXI_HOSTED fails closed on an invalid value and treats an empty one as unset', async () => {
     await profile()
     assert.equal((await run([...pool, '--preview'], { PROXMOX_AXI_HOSTED: 'yes' })).value.error.code, 'CONFIG_INVALID')
@@ -127,7 +152,7 @@ test('one read and write choice, with hosted runs keeping the earlier defaults',
     assert.equal((await write({ PROXMOX_AXI_HOSTED: '0' })).confirmed?.value.status, 'success')
   })
 
-  await t.test('a Proxmox 401 or 403 answer to the change is refused with nothing changed, outside hosted runs only', async () => {
+  await t.test('a Proxmox 401 or 403 answer to the change is reported as refused, outside hosted runs only', async () => {
     for (const status of ['vendor-403', 'vendor-401']) {
       await profile()
       mode = 'success'
@@ -137,7 +162,8 @@ test('one read and write choice, with hosted runs keeping the earlier defaults',
       mode = 'success'
       assert.equal(refused.code, 1)
       assert.equal(refused.value.error.code, status === 'vendor-403' ? 'PERMISSION_DENIED' : 'AUTH_REQUIRED')
-      assert.match(refused.value.error.message, /Proxmox refused the request, so nothing was changed\.$/)
+      assert.match(refused.value.error.message, /Proxmox refused the request\. A change with several parts may be partly applied\.$/)
+      assert.doesNotMatch(refused.value.error.message, /nothing was changed/i)
       if (status === 'vendor-403') assert.match(refused.value.error.message, /Permission check failed \(\[REDACTED\], Pool\.Allocate\)/)
       assert.equal((await journal(preview.value.id)).status, 'failed')
     }
@@ -148,6 +174,31 @@ test('one read and write choice, with hosted runs keeping the earlier defaults',
     const refused = await run([...pool, '--confirm', preview.value.confirmation], hosted)
     mode = 'success'
     assert.equal(refused.value.error.message, 'Request returned HTTP 403. Permission check failed ([REDACTED], Pool.Allocate)')
+  })
+
+  await t.test('a 403 after part of the change was made never says that nothing was changed', async () => {
+    await profile()
+    Object.assign(guest, { net0: 'virtio', scsi1: 'disk' })
+    const change = ['set', '/nodes/{node}/qemu/{vmid}/config', '--api-node', 'node-a', '--api-vmid', '100', '--api-delete', 'net0,scsi1']
+    const preview = await run([...change, '--preview'])
+    assert.equal(preview.code, 0, JSON.stringify(preview.value))
+    mode = 'partial-403'
+    const refused = await run([...change, '--confirm', preview.value.confirmation])
+    mode = 'success'
+    assert.deepEqual(guest, { scsi1: 'disk' })
+    assert.equal(refused.code, 1)
+    assert.equal(refused.value.error.code, 'PERMISSION_DENIED')
+    assert.match(refused.value.error.message, /Permission check failed \(\[REDACTED\], VM\.Config\.Disk\) Proxmox refused the request\. A change with several parts may be partly applied\.$/)
+    assert.doesNotMatch(refused.value.error.message, /nothing was changed/i)
+    assert.equal((await journal(preview.value.id)).status, 'failed')
+    const update = id('PUT', '/nodes/{node}/qemu/{vmid}/config')
+    await profile([update])
+    const hosted = { PROXMOX_AXI_HOSTED: '1', PROXMOX_AXI_HOST_OPERATIONS: JSON.stringify([update]) }
+    const hostedPreview = await run([...change, '--preview'], hosted)
+    mode = 'partial-403'
+    const hostedRefusal = await run([...change, '--confirm', hostedPreview.value.confirmation], hosted)
+    mode = 'success'
+    assert.equal(hostedRefusal.value.error.message, 'Request returned HTTP 403.')
   })
 
   await t.test('a 403 that is not Proxmox JSON never says that nothing was changed', async () => {

@@ -124,7 +124,7 @@ export async function resolveCredentials(selection: { config?: string, profile?:
   if (csrf && /[^\x21-\x7e]/.test(csrf)) throw invalid()
   const otp = profile.otp ? await resolveSecret(profile.otp, selection.verifyAcl) : undefined
   const results = new PrivateResults()
-  for (const secret of [token, csrf, otp]) results.register(secret)
+  for (const secret of [token, csrf, otp]) results.registerOwn(secret)
   const ca = profile.caBundle ? await readPrivateFile(profile.caBundle, false, selection.verifyAcl) : undefined
   return { auth: profile.auth, origin: origin.origin, tokenId: (profile.auth === 'api-token' ? profile.tokenId : profile.userId)!, token,
     ...(csrf ? { csrf } : {}), ...(otp ? { otp } : {}), results,

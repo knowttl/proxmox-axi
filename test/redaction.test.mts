@@ -12,7 +12,7 @@ const own = [token, ticket, csrf, password]
 
 function redactor(): PrivateResults {
   const results = new PrivateResults()
-  for (const secret of own) results.register(secret)
+  for (const secret of own) results.registerOwn(secret)
   return results
 }
 
@@ -30,6 +30,8 @@ function forms(secret: string): string[] {
     encodeURIComponent(json), bytes.toString('base64'), bytes.toString('base64url'), bytes.toString('base64').replaceAll('/', '\\/'),
     encodeURIComponent(bytes.toString('base64')), ...shifted, ...shifted.map(form => form.replaceAll('/', '\\/'))]
 }
+
+const percentToken = token.replaceAll('-', '%2d')
 
 // A visible run of eight characters from the secret or from any of its encoded forms is a leak.
 function leaks(printed: string, secret: string): string | undefined {
@@ -60,12 +62,40 @@ test('a percent sign or escape right before the credential never makes it visibl
 test('overlapping forms are hidden together and leave no part visible', () => {
   const results = redactor()
   const tail = `${token.slice(-12)}-overlap`
-  results.register(tail)
+  results.registerOwn(tail)
   // The token and the second value share twelve characters, so hiding one and then the other would leave a part visible.
   for (const text of [`${token}-overlap`, `${token.slice(0, -12)}${tail}`]) {
     assert.equal(results.redact(`a${text}b`), 'a[REDACTED]b', text)
   }
   assert.equal(results.redact(`a${token}${csrf}b`), 'a[REDACTED][REDACTED]b')
+})
+
+const unicode = (text: string, pick: RegExp) => text.replace(pick, character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
+const percent = (text: string, pick: RegExp) => text.replace(pick, character => `%${character.charCodeAt(0).toString(16).padStart(2, '0')}`)
+
+test('each character of the credential is hidden plainly or as any of its escapes', () => {
+  const results = redactor()
+  for (const secret of own) for (const form of [secret, Buffer.from(secret).toString('base64')]) {
+    const lower = percent(form, /[^A-Za-z0-9]/g)
+    for (const escaped of [percent(lower, /%/g), percent(percent(percent(lower, /%/g), /%/g), /%/g), percent(form, /\//g), percent(form, /./g), percent(form, /[+=]/g),
+      unicode(form, /\//g), unicode(form, /[^A-Za-z0-9]/g), unicode(form, /./g), unicode(form, /./g).replace(/u00../g, code => `u${code.slice(1).toUpperCase()}`),
+      JSON.stringify(JSON.stringify(unicode(form, /[^A-Za-z0-9]/g))).slice(3, -3), encodeURIComponent(unicode(form, /[^A-Za-z0-9]/g)), percent(form.replaceAll('/', '\\/'), /[\\/]/g),
+      [...form].map((character, index) => index % 3 === 0 ? percent(character, /./) : index % 3 === 1 ? unicode(character, /./) : character).join('')]) {
+      assert.equal(results.redact(`before ${escaped} after`), 'before [REDACTED] after', `${secret} as ${escaped}`)
+    }
+  }
+})
+
+test('a credential that holds escape characters, spaces or other scripts is hidden too', () => {
+  for (const secret of ['50%25 off%', 'back\\\\slash\\', 'quote" and\ttab', 'p\u00e4ssw\u00f6rd \u{1f511}', '%%%%%%%%', 'raw\\u005cescape', '\\\\\\\\\\\\']) {
+    const results = new PrivateResults()
+    results.registerOwn(secret)
+    const json = JSON.stringify(secret).slice(1, -1)
+    for (const form of [secret, encodeURIComponent(secret), encodeURIComponent(encodeURIComponent(secret)).toLowerCase(), new URLSearchParams({ v: secret }).toString().slice(2), json,
+      JSON.stringify(json).slice(1, -1), encodeURIComponent(json), unicode(secret, /[^]/g), Buffer.from(secret).toString('base64'), Buffer.from(secret).toString('base64url')]) {
+      assert.equal(results.redact(`<${form}>`), '<[REDACTED]>', `${secret} as ${form}`)
+    }
+  }
 })
 
 test('structured output hides the own credential in keys and values', () => {
@@ -74,14 +104,53 @@ test('structured output hides the own credential in keys and values', () => {
     { '[REDACTED]': ['Bearer [REDACTED]'], kept: 'node-a', count: 3, flag: true })
 })
 
+test('hidden keys never collapse, and short or caller values leave every key alone', () => {
+  const results = redactor()
+  assert.deepEqual(results.sanitize({ '[REDACTED] (2)': 0, [token]: 1, [encodeURIComponent(token).toUpperCase()]: 2, [percentToken]: 3, '[REDACTED]': 4, status: 5 }),
+    { '[REDACTED] (2)': 0, '[REDACTED] (3)': 1, [token.toUpperCase()]: 2, '[REDACTED] (4)': 3, '[REDACTED]': 4, status: 5 })
+  const row = { status: 'running', store: 1, storage: 2, a: 3, b: 4, uptime: 5 }
+  for (const secret of ['a', 'store', 'status']) for (const kind of ['registerOwn', 'register'] as const) {
+    const short = new PrivateResults()
+    short[kind](secret)
+    assert.deepEqual(short.sanitize(row), row, `${kind} ${secret}`)
+  }
+  const caller = new PrivateResults()
+  caller.register('caller-secret-value')
+  assert.deepEqual(caller.sanitize({ 'caller-secret-value': 'caller-secret-value' }), { 'caller-secret-value': '[REDACTED]' })
+})
+
+test('a protected value that is not the own credential is hidden in its plain, URL, JSON and base64 forms only', () => {
+  const results = new PrivateResults()
+  results.register('caller/value+1')
+  for (const form of ['caller/value+1', 'caller%2Fvalue%2B1', 'Y2FsbGVyL3ZhbHVlKzE=', 'Y2FsbGVyL3ZhbHVlKzE']) assert.equal(results.redact(`<${form}>`), '<[REDACTED]>')
+  assert.equal(results.redact('caller%2fvalue%2b1'), 'caller%2fvalue%2b1')
+  // Without the own credential in the text, each value is replaced in turn, and a match that overlaps an earlier one stays as it is.
+  const short = new PrivateResults()
+  for (const value of ['\\', 'bcd', 'de']) short.register(value)
+  assert.equal(short.redact('\\\\ abcde'), '[REDACTED][REDACTED] a[REDACTED]e')
+  short.registerOwn('own-credential-value')
+  short.register('value-tail')
+  assert.equal(short.redact('<own-credential-value-tail>'), '<[REDACTED]>')
+})
+
 test('text without a registered secret is returned unchanged, including markers and percent signs', () => {
   const results = redactor()
   for (const text of ['', '[REDACTED]', '100% done %2F %%', 'UPID:node-a:0000ABCD:00000001:65A1B2C3:qmstart:100:synthetic@pam:']) assert.equal(results.redact(text), text)
 })
 
+test('a value inside a longer base64 or base64url text is hidden at every byte alignment', () => {
+  const results = new PrivateResults()
+  results.registerOwn('~~~???>>>~~~???>>>')
+  for (const before of ['', 'x', 'xy']) for (const encoding of ['base64', 'base64url'] as const) {
+    const text = Buffer.from(`${before}~~~???>>>~~~???>>>yz`).toString(encoding)
+    assert.match(text, encoding === 'base64' ? /[+/]/ : /[-_]/)
+    assert.match(results.redact(text), /^.{0,3}\[REDACTED\].{0,6}$/, text)
+  }
+})
+
 test('base64 cores of a value under eight bytes are not hidden on their own', () => {
   const results = new PrivateResults()
-  results.register('abcdefg')
+  results.registerOwn('abcdefg')
   const shifted = Buffer.from('xabcdefg').toString('base64')
   assert.equal(results.redact(shifted), shifted)
   assert.equal(results.redact('abcdefg'), '[REDACTED]')

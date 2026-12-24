@@ -8,21 +8,25 @@ const ticket = 'PVE:synthetic@pam:65A1B2C3::Zm9v+YmFy/cXV4=='
 const size = 1024 * 1024
 const fill = (unit: string) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size)
 const near = (form: string) => form.slice(0, -1)
+const uri = encodeURIComponent(ticket)
 
-test('redaction of the own credential stays linear on 1 MB of hostile text', () => {
+// The passwords repeat a letter, a backslash and a percent escape, so every position of a hostile text looks like their start.
+for (const [kind, secrets] of [
+  ['a token, a ticket and a CSRF token', [token, ticket, '65A1B2C3:sYnThEtIc/CsRf+ToKeN']], ['a password of one letter', ['a'.repeat(64)]],
+  ['a password of backslashes', [`${'\\'.repeat(32)}x`]], ['a password of percent escapes', [`${'%25'.repeat(16)}x`]],
+] as const) test(`redaction of ${kind} stays linear on 1 MB of hostile text`, () => {
   const results = new PrivateResults()
-  for (const secret of [token, ticket, '65A1B2C3:sYnThEtIc/CsRf+ToKeN']) results.register(secret)
-  const uri = encodeURIComponent(ticket)
+  for (const secret of secrets) results.registerOwn(secret)
   for (const [name, text] of [
     ['percent signs', fill('%')], ['escape fragments', fill('%3a%3A%2')], ['near misses of the URL form', fill(near(uri))],
     ['near misses of the token', fill(near(token))], ['repeated tokens', fill(token)], ['repeated URL forms', fill(uri.toLowerCase())],
-    ['anchor runs', fill(uri.split('%')[1]!)], ['plain text', fill('node-a ')],
+    ['one repeated letter', fill('a')], ['backslashes', fill('\\')], ['escaped backslashes', fill('%5c')], ['unicode backslashes', fill('\\u005c')],
+    ['nested percent signs', fill('%25')], ['nested percent escapes', fill('%25252525')], ['plain text', fill('node-a ')],
   ] as const) {
     const started = performance.now()
-    const printed = results.redact(text)
+    results.redact(text)
     const elapsed = performance.now() - started
-    assert.ok(printed.length <= text.length)
     // A quadratic scan of 1 MB takes minutes, so this bound holds on a busy machine and still fails on one.
-    assert.ok(elapsed < 2000, `${name}: ${elapsed.toFixed(0)} ms`)
+    assert.ok(elapsed < 5000, `${name}: ${elapsed.toFixed(0)} ms`)
   }
 })

@@ -476,6 +476,7 @@ Only reviewed managed backup sources are admitted; force overwrite, raw host pat
   A profile without `writes` allows every admitted write.
 - A hosted run keeps the earlier defaults: a profile without `writes` allows no write there, and the host's independent `hostWrites` policy must also list each operation.
   `PROXMOX_AXI_HOSTED=1`, `PROXMOX_AXI_HOST_OPERATIONS` or `PROXMOX_AXI_ACTOR` marks a hosted run.
+  With any of these markers, a missing or malformed `PROXMOX_AXI_HOST_OPERATIONS` list grants no write.
   Host policy never replaces the profile's own permissions.
   The host supplies its authenticated caller and credential revision, and callers cannot override those bindings or the persistent journal path.
 - `--preview` may perform bounded version reads and [ordered-rule state reads](skills/proxmox-axi/references/firewall-management.md#ordered-firewall-rules) but sends no business mutation.
@@ -517,7 +518,8 @@ Any failed child makes the batch fail, with partial outcomes retained and no ass
 - `task cancel` requires its own preview and exact confirmation, using the same operation permission as deleting the task route.
 - Lost responses and crashes remain uncertain, with no automatic mutation retry.
   HTTP 400, 401 and 403 refusals mark the intent failed and include bounded, sanitized parameter or permission hints when recognized.
-  Outside a hosted run, a 401 or 403 answer in Proxmox's own JSON shape to the change request says that Proxmox refused it and nothing was changed.
+  Outside a hosted run, a 401 or 403 answer in Proxmox's own JSON shape to the change request says that Proxmox refused it and that a change with several parts may be partly applied.
+  Proxmox can refuse one part of a request after it applied another, so read the target back before you repeat the change.
   Outside a hosted run, a change request that fails before it reaches the network, such as a refused connection or TLS failure, is reported and journaled as `not-sent`.
   An SDN write keeps the uncertain outcome there, because its session checks treat every outcome except a failure as possibly applied.
   A refused batch wrapper leaves all its descendants `not-sent`, including nested batches.
@@ -535,8 +537,14 @@ Token values never arrive through command arguments.
 The tool never reads other clients' configuration or writes credential files.
 Protected values remain in private result and byte channels and never enter ordinary output.
 Secrets Proxmox returns, such as new API token secrets, TFA seeds and recovery keys, session tickets and console tickets, reach only the private result channel, so there is no `showSecrets` setting.
-The tool's own token, ticket, CSRF token and one-time code are hidden in every output, also percent-encoded in any hex case or RFC 3986 form, JSON-escaped with or without escaped slashes, and as base64 or base64url at each byte alignment.
-Overlapping forms are hidden together.
+The tool's own token, ticket, CSRF token, password and one-time code are hidden in every output, as plain text and as base64 or base64url of the value alone.
+Each character of these forms is also recognized percent-encoded, JSON-escaped (including `\/` and `\u002f`), or JSON-escaped and then percent-encoded, in any hex case.
+Each encoding is followed for up to four layers when the later layers leave letters and digits as they are, as standard encoders do.
+Inside a longer base64 text, a value of at least eight bytes is hidden at each byte alignment.
+A shorter value stays visible there, for example a six-digit one-time code that is encoded together with other text.
+Provider object keys that contain one of these values of at least eight bytes are hidden too, and hidden keys that would become equal get a number.
+Other protected values, such as SecretRef inputs, are hidden in plain, percent-encoded, JSON-escaped and base64 form.
+A protected value that overlaps the tool's own credential is hidden together with it.
 Only provider free text is scanned; generated metadata and binary messages retain their reviewed channels.
 
 ## Configuration
