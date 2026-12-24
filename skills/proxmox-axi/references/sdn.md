@@ -3,7 +3,7 @@
 This guide is one procedure for changing SDN zones, VNets and subnets and activating them.
 Every SDN command is admitted for `published-current` targets only, and a `legacy-8.2.7` target is refused with `CAPABILITY_UNSUPPORTED` after version detection.
 Select the intended profile and use the inherited private result pipe described in [guest management](guest-management.md) for every command here.
-Views, dry-run diffs, preview plans and the lock token are delivered only on that pipe, and every preview reports `visibility: unknown`.
+Views, dry-run diffs, preview plans and the lock token are delivered only on that pipe, and every edit, rollback and apply preview reports `visibility: unknown`.
 Every write takes a preview and then the same command with `--confirm '<confirmation>'` in place of `--preview`, and a changed target, input or bound read needs a fresh preview.
 No SDN write is admitted through batches.
 
@@ -52,12 +52,12 @@ The lock is always requested with `allow-pending` false, so Proxmox also refuses
 A lock that another session holds fails with `SDN_LOCK_HELD`, and nothing is changed.
 Wait for its holder or find out who it is.
 The confirmed lock delivers its token as the private result payload and never prints or journals it.
-Store the token in a protected file at once, because every later step needs it.
+Store the token in a protected file at once, because every edit, rollback, apply and release needs it.
 
-Every later command takes a protected request file with `--body-file` that names the token only as a SecretRef, such as `{"lock-token":{"file":"<absolute-protected-token-file>"}}`, beside the inputs of that step.
+Each of these takes a protected request file with `--body-file` that names the token only as a SecretRef, such as `{"lock-token":{"file":"<absolute-protected-token-file>"}}`, beside the inputs of that step.
 A literal token, a supplied `digest`, and setting and deleting the same field in one update are refused before any request.
 The lock counts only for the same token on the same origin, so any profile on that origin may use it, and a lock taken through another origin never counts.
-An edit, rollback or apply refuses with `SDN_LOCK_NOT_HELD` unless this journal holds a successful lock for the token on that origin with no release since and no `SDN_LOCK_TOKEN_REJECTED` for it.
+An edit, rollback or apply refuses with `SDN_LOCK_NOT_HELD` unless this journal holds a successful lock for the token on that origin with no `SDN_LOCK_TOKEN_REJECTED` for it and no later release, unless Proxmox refused that release.
 
 ## 3. Edit zones, VNets and subnets
 
@@ -96,7 +96,8 @@ A guest whose configuration cannot be read, for example on an offline node, refu
 A subnet edit changes IPAM at once, before the configuration is written, so that change is not pending and a rollback does not undo it.
 In a simple zone the gateway is an address on the VNet bridge, so removing or changing it, or deleting the subnet, cuts guests off that gateway at the next apply.
 
-These Proxmox refusals changed nothing, and are raised before any IPAM change:
+These Proxmox refusals changed nothing, and are raised before any IPAM change.
+The tool reports one only for a complete JSON answer, never from the status line alone:
 
 | Code | Meaning |
 | --- | --- |
@@ -107,7 +108,7 @@ These Proxmox refusals changed nothing, and are raised before any IPAM change:
 | `SDN_TAG_REFUSED` | The tag does not fit the zone type. |
 | `SDN_SUBNETS_EXIST` | The VNet has subnets, possibly hidden, so it cannot be deleted, moved or made VLAN-aware. |
 | `SDN_VNET_VLANAWARE` | The VNet is VLAN-aware and takes no subnet. |
-| `SDN_GATEWAY_REFUSED` | The gateway is outside the subnet. |
+| `SDN_GATEWAY_REFUSED` | The gateway is outside the subnet, which only an IPv4 `/32` subnet allows. |
 
 Read the pending views and preview again.
 
@@ -176,7 +177,8 @@ The result is a success only when no visible pending change remains.
 ## Uncertain results and recovery
 
 Nothing here is retried automatically.
-An uncertain result keeps its journal ID, which `proxmox-axi journal show '<intent-id>' --profile '<profile>'` prints, and then read the pending views again.
+An uncertain result keeps its journal ID.
+Inspect it with `proxmox-axi journal show '<intent-id>' --profile '<profile>'`, and then read the pending views again.
 
 - A 400, 401 or 403 that is Proxmox's own complete JSON answer is a refusal that changed nothing, and a 403 names the privilege that the vendored contract documents.
   Any other answer with such a status, such as a proxy page, plain text, an empty body or JSON with keys Proxmox does not send, is uncertain like a lost answer, and its body gives no hint.
@@ -186,7 +188,7 @@ An uncertain result keeps its journal ID, which `proxmox-axi journal show '<inte
   Someone whom Proxmox allows to force a release must then release it with `force` outside the tool and review every pending view.
 - A lost edit answer, any other provider error and a staged object that differs from the plan afterwards are uncertain.
   Keep the token, because the apply preview resolves an uncertain edit as applied or not applied from the staged state, and refuses with `SDN_EDIT_UNEXPLAINED` when it matches neither.
-  A subnet edit that is not a success may already have changed IPAM.
+  An uncertain subnet edit may already have changed IPAM.
 - An uncertain rollback may have restored only some files.
 - An uncertain apply may have committed, also when it returned a UPID, and a failed apply task or a partly applied result is uncertain too.
   A later wait or reconcile updates only its node observation, never its status.
