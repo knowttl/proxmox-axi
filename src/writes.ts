@@ -177,11 +177,12 @@ export async function writeOperation(credentials: Credentials, initial: Contract
         { before: rules.before, after: rules.after, nonAtomicCreate: call.contract.method === 'POST', ...(rules.referencedGroup ? { referencedGroup: rules.referencedGroup } : {}) })
       if (rules.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: rules.warnings })
     }
-    if (sdn?.plan) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), sdn.plan)
+    const sdnPlan = sdn?.plan ?? sdn?.discard
+    if (sdnPlan) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), sdnPlan)
     if (sdn?.warnings.length) warnings.push({ target: call.wire.split('?')[0]!, messages: sdn.warnings })
     return { status: 'preview', id, operation: record.operation, confirmation: `${id}.${fingerprint}`,
       expiresInSeconds: 300, reconciliation: record.reconciliation, children: publicChildren(record.children),
-      ...(rules || sdn?.plan ? { privatePlan: true } : {}), ...(sdn?.plan ? { visibility: sdn.plan.visibility } : {}), ...(sdn?.records ? { session: sdn.records } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
+      ...(rules || sdnPlan ? { privatePlan: true } : {}), ...(sdnPlan ? { visibility: sdnPlan.visibility } : {}), ...(sdn?.records ? { session: sdn.records } : {}), ...(warnings.length ? { warnings } : {}), ...(options.transport ? { transport: options.transport.binding } : {}) }
   }
   const [id, approval, extra] = (options.confirmation ?? '').split('.')
   if (!id || !approval || extra) throw new Failure('CONFIRMATION_REQUIRED', 'Execution requires an exact preview confirmation.', 'Run the same command with --preview first.')
@@ -217,7 +218,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     if (privateResult(call)) registerResults(call, data, credentials.results)
     if (!options.transport || data !== null) validateOperationResponse(data, call.contract)
     if (rules) await verifyRules(credentials, call.contract, call.values, rules)
-    if (sdn?.plan) await verifySdn(credentials, call.contract, call.values, sdn)
+    if (sdn) await verifySdn(credentials, call.contract, call.values, sdn)
     outcome = resultStatus(call, data, credentials.results)
     if (mintsLockToken(call.contract)) outcome.session = lockSession(journal, credentials.origin, data as string)
     if (privateResult(call) && !options.transport) await credentials.results.deliver(resultBinding(credentials.origin, credentials.tokenId, call.contract.id, fingerprint), data)
@@ -230,8 +231,11 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     }
     if (error instanceof Failure && [400, 401, 403].includes(error.httpStatus ?? 0)) {
       await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
-      const privilege = error.httpStatus === 403 && call.contract.policy.stateBinding?.kind === 'sdn' ? documentedPrivilege(call.contract) : undefined
-      throw privilege ? new Failure(error.code, `${error.message} The vendored contract documents ${privilege}.`, error.next, error.exitCode, error.httpStatus) : error
+      if (call.contract.policy.stateBinding?.kind !== 'sdn') throw error
+      // Proxmox checks authentication, parameters and the route permission before the SDN handler runs.
+      const privilege = error.httpStatus === 403 ? documentedPrivilege(call.contract) : undefined
+      throw new Failure(error.code, `${error.message} Proxmox refused the request before the handler ran, so nothing was changed.${privilege ? ` The vendored contract documents ${privilege}.` : ''}`,
+        error.next, error.exitCode, error.httpStatus)
     }
     await saveOutcome({ status: 'uncertain' })
     throw new Failure(error instanceof Failure && error.code === 'DELIVERY_UNCERTAIN' ? 'DELIVERY_UNCERTAIN' : 'WRITE_UNCERTAIN',
@@ -264,7 +268,7 @@ function registerResults(call: Invocation, data: unknown, results: Credentials['
 
 function uncertainNote(contract: Contract): string {
   const binding = contract.policy.stateBinding
-  return binding?.kind === 'sdn' && binding.object?.uncertain ? ` ${binding.object.uncertain}` : ''
+  return binding?.kind === 'sdn' && binding.uncertain ? ` ${binding.uncertain}` : ''
 }
 
 function mintsLockToken(contract: Contract): boolean {

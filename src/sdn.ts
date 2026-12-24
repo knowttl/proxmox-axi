@@ -14,12 +14,15 @@ export interface SdnPlan {
   note?: string
   plan?: SdnEdit
   generated?: string[]
+  discard?: SdnDiscard
 }
 
 type Entry = Record<string, unknown>
 // The private preview of one object edit: the staged entry before and after it, and its visible pending view entry.
 // Every view is permission-filtered, so what this account cannot see stays unknown for every account.
 export interface SdnEdit { before: Entry | null, after: Entry | null, pending: Entry | null, visibility: 'unknown', guests?: GuestReferences }
+// The private preview of a rollback: the visible pending entries of every view, and the visible subnets whose IPAM entries it does not restore.
+export interface SdnDiscard { pending: Record<string, unknown[]>, ipamSubnets: string[], visibility: 'unknown' }
 
 // The visibility limits of docs/design/sdn-topology.md, word for word and the same for every account.
 export const visibilityLimits = [
@@ -76,34 +79,75 @@ async function readView(credentials: Credentials, path: string, values: Record<s
   }
 }
 
-function pending(view: unknown): boolean {
+// An applied object that is unchanged is still listed, without a state and without pending values.
+function pendingRows(view: unknown): Entry[] {
   const rows: unknown[] = Array.isArray(view) ? view : view && typeof view === 'object' ? Object.values(view).flat() : []
-  return rows.some(row => !!row && typeof row === 'object' && (typeof (row as Record<string, unknown>).state === 'string' || Object.hasOwn(row, 'pending')))
+  return rows.filter((row): row is Entry => !!row && typeof row === 'object' && (typeof (row as Entry).state === 'string' || Object.hasOwn(row, 'pending')))
+}
+
+// Every pending view, with the subnet view read once per VNet in the pending VNet view.
+async function pendingViews(credentials: Credentials, release: string): Promise<Record<string, unknown>> {
+  const views: Record<string, unknown> = {}
+  for (const path of collections) views[path] = await readView(credentials, path, {}, release)
+  const vnets = views['/cluster/sdn/vnets'] as { vnet: string }[]
+  views[subnets] = Object.fromEntries(await Promise.all(vnets.map(async ({ vnet }) => [vnet, await readView(credentials, subnets, { vnet }, release)])))
+  return views
+}
+
+// Proxmox lists some collections, such as fabrics, in hash order, so a bound view compares its rows as a set.
+// The rows keep their own content and lists, because route-map and prefix-list entries have a meaning in their order.
+export function unordered(view: unknown): unknown {
+  if (Array.isArray(view)) return view.map(row => [canonicalJson(row), row] as const).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, row]) => row)
+  if (view && typeof view === 'object') return Object.fromEntries(Object.entries(view).map(([key, rows]) => [key, Array.isArray(rows) ? unordered(rows) : rows]))
+  return view
+}
+
+function boundViews(views: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(views).map(([path, view]) => [path, unordered(view)]))
+}
+
+const labels: Record<string, string> = { '/cluster/sdn/zones': 'zones', '/cluster/sdn/vnets': 'VNets', [subnets]: 'subnets', '/cluster/sdn/controllers': 'controllers',
+  '/cluster/sdn/fabrics/all': 'fabrics and fabric nodes', '/cluster/sdn/fabrics/fabric': 'fabrics', '/cluster/sdn/fabrics/node': 'fabric nodes',
+  '/cluster/sdn/prefix-lists': 'prefix lists', '/cluster/sdn/route-maps/entries': 'route-map entries' }
+
+function discardPlan(views: Record<string, unknown>): { discard: SdnDiscard, warnings: string[] } {
+  const found = Object.fromEntries(Object.entries(views).map(([path, view]) => [path, pendingRows(view)]))
+  const ipamSubnets = found[subnets]!.map(row => String(row.subnet)).sort()
+  const counts = Object.entries(found).map(([path, rows]) => `${labels[path]} ${rows.length}`).join(', ')
+  const visible = Object.values(found).some(rows => rows.length)
+  return { discard: { pending: found, ipamSubnets, visibility: 'unknown' }, warnings: [
+    visible ? `VISIBLE PENDING CHANGES, delivered privately, are discarded: ${counts}. Proxmox hides objects this account cannot audit, so other pending changes may be discarded too.` :
+      'NOTHING VISIBLE IS PENDING, but Proxmox hides objects this account cannot audit, so the rollback may still discard pending changes this account cannot see. It is not known to change nothing.',
+    ...(ipamSubnets.length ? [`IPAM MAY DIFFER for the visible subnets with pending changes that the private plan lists (${ipamSubnets.length} in total). The rollback restores them but not their IPAM entries.`] : []),
+  ] }
 }
 
 export async function prepareSdn(credentials: Credentials, contract: Contract, values: Record<string, unknown>, journal: Journal): Promise<SdnPlan | undefined> {
   const binding = contract.policy.stateBinding
   if (binding?.kind !== 'sdn') return
   if (binding.lockToken === 'mint') {
-    const views: Record<string, unknown> = {}
-    for (const path of collections) views[path] = await readView(credentials, path, {}, contract.release)
-    const vnets = views['/cluster/sdn/vnets'] as { vnet: string }[]
-    views[subnets] = Object.fromEntries(await Promise.all(vnets.map(async ({ vnet }) => [vnet, await readView(credentials, subnets, { vnet }, contract.release)])))
-    if (Object.values(views).some(pending)) throw new Failure('SDN_PENDING', 'A visible SDN view has pending changes. The lock is taken only when nothing is pending.',
+    const views = await pendingViews(credentials, contract.release)
+    if (Object.values(views).some(view => pendingRows(view).length)) throw new Failure('SDN_PENDING', 'A visible SDN view has pending changes. The lock is taken only when nothing is pending.',
       'Inspect the pending views privately and resolve those changes before previewing the lock again.')
-    return { binding: { sdnViews: views }, warnings: [] }
+    return { binding: { sdnViews: boundViews(views) }, warnings: [] }
   }
   const session = lockSession(journal, credentials.origin, String(values['lock-token']))
   const sent = (await journal.session(session)).filter(record => record.status !== 'preview')
   const records = sent.map(({ id, operation, status }) => ({ id, operation, status }))
   const lock = selectContract('POST', lockPath, contract.release).id
-  if (binding.object) {
-    // Proxmox accepts any token once no lock exists, so an edit needs a lock this journal took and has not released.
+  if (binding.object || binding.pendingViews) {
+    // Proxmox accepts any token once no lock exists, so an edit or rollback needs a lock this journal took and has not released.
     // A release that was not refused, or any refusal of this token, means the lock is gone or never matched it.
     const release = selectContract('DELETE', lockPath, contract.release).id
     if (!sent.some(record => record.operation === lock && record.status === 'success') ||
       sent.some(record => (record.operation === release && record.status !== 'failed') || record.refusal === 'SDN_LOCK_TOKEN_REJECTED')) {
       throw new Failure('SDN_LOCK_NOT_HELD', 'No lock taken in this journal with this token is still held.', 'Take the lock with proxmox-axi create /cluster/sdn/lock, then preview the edit with its token.')
+    }
+    if (!binding.object) {
+      const views = await pendingViews(credentials, contract.release)
+      const { discard, warnings } = discardPlan(views)
+      return { binding: { sdnSession: records, sdnViews: boundViews(views) }, session, records, discard, warnings,
+        note: `The SDN lock is STILL HELD. Release it with proxmox-axi delete /cluster/sdn/lock --body-file <request file with the same lock-token SecretRef> --preview, then the same command with --confirm and the confirmation it prints. IPAM was not rolled back${discard.ipamSubnets.length ? `, so the subnets that the private preview plan lists (${discard.ipamSubnets.length} in total) may differ from IPAM` : ''}.` }
     }
     const plan = await planEdit(credentials, contract, values, binding.object)
     return { binding: { sdnSession: records, sdnObject: plan.observed }, session, records, plan: plan.edit, generated: plan.generated, warnings: plan.edit.guests ? visibilityLimits : [] }
@@ -186,6 +230,16 @@ function same(object: SdnObject, generated: string[], expected: Entry, observed:
 
 export async function verifySdn(credentials: Credentials, contract: Contract, values: Record<string, unknown>, sdn: SdnPlan): Promise<void> {
   const binding = contract.policy.stateBinding
+  if (binding?.kind === 'sdn' && binding.pendingViews && sdn.discard) {
+    let views: Record<string, unknown>
+    try { views = await pendingViews(credentials, contract.release) } catch {
+      throw new Failure('INVALID_RESPONSE', 'Post-rollback SDN verification is unavailable.', 'Read the pending views privately, without repeating the rollback.')
+    }
+    if (Object.values(views).some(view => pendingRows(view).length)) {
+      throw new Failure('INVALID_RESPONSE', 'A visible SDN view still has pending changes after the rollback.', 'Read the pending views privately, without repeating the rollback.')
+    }
+    return
+  }
   if (binding?.kind !== 'sdn' || !binding.object || !sdn.plan) return
   const object = binding.object, plan = sdn.plan
   let observed: Entry | undefined

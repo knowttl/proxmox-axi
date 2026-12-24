@@ -19,7 +19,7 @@ const pool = new Set(['create_pool', 'update_pool', 'delete_pool'])
 const zoneTypes = { simple: { inputs: ['nodes', 'mtu', 'ipam'] }, vlan: { inputs: ['bridge', 'nodes', 'mtu', 'ipam'], required: ['bridge'] } }
 
 // Every SDN write runs under the global lock, so a policy that loosens any of these rules is a generation error.
-export function sdnPolicyError(operation: { method: string, path: string }, review: Contract['policy']): string | undefined {
+export function sdnPolicyError(operation: { method: string, path: string, parameters?: Operation['parameters'] }, review: Contract['policy']): string | undefined {
   const binding = review.stateBinding
   if (review.allowedInputs?.includes('lock-token') && !review.sensitiveInputs?.includes('lock-token')) return 'the lock token must be a SecretRef'
   if (binding?.kind === 'sdn' && review.secrets !== 'private-result') return 'an SDN write must keep its token and results private'
@@ -35,7 +35,8 @@ export function sdnPolicyError(operation: { method: string, path: string }, revi
   if (binding.object && !review.allowedInputs.includes(binding.object.id)) return 'an SDN object write must allow its ID input'
   if (binding.object && Object.values(binding.object.types).some(type => type.required?.some(name => !type.inputs.includes(name)))) return 'a required type input must be one of its inputs'
   if (binding.lockToken === 'mint' && review.fixedInputs?.['allow-pending'] !== false) return 'the lock must fix allow-pending to false'
-  if (review.allowedInputs.includes('release-lock') && review.fixedInputs?.['release-lock'] !== false) return 'release-lock must be fixed to false'
+  // Proxmox releases the lock by default, so a route that takes release-lock must always send it as false.
+  if (operation.parameters?.properties?.['release-lock'] && review.fixedInputs?.['release-lock'] !== false) return 'release-lock must be fixed to false'
   if (binding.object && operation.method !== 'DELETE' && Object.values(binding.object.types).some(type => type.inputs.some(name => !review.allowedInputs!.includes(name)))) {
     return 'every object type input must be an allowed input'
   }
@@ -63,6 +64,20 @@ export function reviewWrite(operation: Operation) {
         'A lost lock response may leave a lock whose token nobody holds. Never retry. First check whether somebody else holds the lock, because a forced release would break their session. Only if nobody does, clearing it needs a forced DELETE /cluster/sdn/lock with SDN.Allocate on /sdn outside this tool, then a review of every pending view.' :
         'A lost or refused release may leave the lock held. Never retry automatically. Preview the release again with the same token SecretRef.' },
       privileges: operation.permissions, response: operation.returns, source: 'Pinned pve-network SDN.pm lock and release_lock, and Network/SDN.pm global lock token handling.' }
+  }
+  if (path === '/cluster/sdn/rollback' && method === 'POST' && name === 'rollback' && operation.allowtoken !== 0 && operation.parameters.properties?.['lock-token']) {
+    return { effect: 'write', transport: 'json', secrets: 'private-result', releases: ['published-current'],
+      stateBinding: { kind: 'sdn', lockToken: 'require', lockError: 'could not rollback SDN configuration', pendingViews: 'discard',
+        uncertain: 'The SDN lock is still held either way, and a rollback that stopped part way may have restored only some configuration files.' },
+      allowedInputs: ['lock-token', 'release-lock'], requiredInputs: ['lock-token'], sensitiveInputs: ['lock-token'], fixedInputs: { 'release-lock': false },
+      confirmationWarnings: [
+        { message: 'SDN ROLLBACK: discards ALL pending SDN changes in the cluster, of every user and session, not only this one, including changes this account cannot see. Proxmox rewrites the zone, VNet, subnet, controller, fabric, route-map and prefix-list configuration from the running configuration.' },
+        { message: 'IPAM IS NOT ROLLED BACK: subnet edits changed IPAM at once, and the rollback does not undo that. Afterwards IPAM entries can differ from the restored subnets and gateways, and a later subnet delete can fail because the subnet does not exist in IPAM. IPAM and DNS configuration are not part of the rollback.' },
+        { message: 'LOCK STAYS HELD: release-lock is fixed to false, so the lock is still held after the rollback, and its release is a separate confirmed operation.' },
+      ],
+      reason: 'Confirmed SDN rollback under the held SDN lock, with the token as a SecretRef and release-lock fixed to false. The preview binds every pending view, and success needs no visible pending change afterwards.',
+      reconciliation: { kind: 'none', reason: 'A lost or failed rollback is uncertain and may have restored only some files. The lock is still held. Read the pending views privately and never retry automatically.' },
+      privileges: operation.permissions, response: operation.returns, source: 'Pinned pve-network API2/Network/SDN.pm rollback with lock_sdn_config, and Network/SDN.pm pending_config.' }
   }
   // Releases without the SDN global lock have no lock-token input and keep the refused default.
   if (operation.allowtoken !== 0 && operation.parameters.properties?.['lock-token'] && ((method === 'POST' && path === '/cluster/sdn/zones' && name === 'create') ||
@@ -120,8 +135,8 @@ export function reviewWrite(operation: Operation) {
         parent: { collection: '/cluster/sdn/vnets', input: 'vnet', types: ['vnet'], parent: { collection: '/cluster/sdn/zones', input: 'zone', types: ['simple', 'vlan'],
           parent: { collection: '/cluster/sdn/ipams', input: 'ipam', types: ['pve'], query: { type: 'pve' } } } },
         createId: { parentField: 'zone' },
-        uncertain: 'IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.',
-        refusals: method === 'POST' ? ['subnet-exists', 'subnet-on-vlanaware', 'gateway-outside-subnet'] : method === 'PUT' ? ['modified-configuration', 'subnet-on-vlanaware', 'gateway-outside-subnet'] : [] } },
+        refusals: method === 'POST' ? ['subnet-exists', 'subnet-on-vlanaware', 'gateway-outside-subnet'] : method === 'PUT' ? ['modified-configuration', 'subnet-on-vlanaware', 'gateway-outside-subnet'] : [] },
+        uncertain: 'IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.' },
       allowedInputs: ['vnet', 'subnet', 'lock-token', ...(method === 'POST' ? ['type', 'gateway'] : method === 'PUT' ? ['gateway', 'delete'] : [])],
       requiredInputs: ['vnet', 'subnet', 'lock-token'], sensitiveInputs: ['lock-token'], ...(method === 'POST' ? { fixedInputs: { type: 'subnet' } } : {}),
       inputFormats: { subnet: method === 'POST' ? 'pve-sdn-subnet-cidr' : 'pve-sdn-subnet-staged-id', ...(method !== 'DELETE' ? { gateway: 'pve-sdn-gateway' } : {}) },

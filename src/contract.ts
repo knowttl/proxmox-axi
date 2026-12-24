@@ -38,8 +38,6 @@ export interface SdnObject {
   parent?: SdnParent
   // A create whose staged ID Proxmox builds from this parent field and the ID input, with the first '/' replaced by '-'.
   createId?: { parentField: string }
-  // What an uncertain outcome may already have changed outside the staged configuration.
-  uncertain?: string
   // A delete, or an update that changes or deletes one of these inputs, needs the guest reference gate.
   guestGate?: string[]
   // The exact provider refusals that prove this operation changed nothing.
@@ -61,7 +59,11 @@ export interface Contract {
     inputCases?: { requiredInputs?: string[], forbiddenInputs?: string[], requiredValues?: Record<string, string | number | boolean>, inputPatterns?: Record<string, string> }[],
     fixedInputs?: Record<string, string | number | boolean>, reconciliation?: { kind: string, path?: string, reason: string },
     confirmationWarnings?: { message: string, when?: { input: string, values: (string | number | boolean)[] } }[],
-    stateBinding?: { kind: 'firewall-rules', path: string } | { kind: 'sdn', lockToken: 'mint' | 'require', lockError: string, object?: SdnObject } }
+    stateBinding?: { kind: 'firewall-rules', path: string } | { kind: 'sdn', lockToken: 'mint' | 'require', lockError: string, object?: SdnObject,
+      // A rollback reads and binds every pending view, and succeeds only when none is visibly pending afterwards.
+      pendingViews?: 'discard',
+      // What an uncertain outcome may already have changed, or still holds, outside the staged configuration.
+      uncertain?: string } }
   invocation: unknown
 }
 const contractsDir = fileURLToPath(new URL('./contracts', import.meta.url))
