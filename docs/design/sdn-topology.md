@@ -117,7 +117,7 @@ Read in `API/Subnets.pm`, `SubnetPlugin.pm`, `Subnets.pm`, `Ipams.pm` and `Ipams
   It derives the create ID the same way from the staged zone of the VNet, and checks that exact ID before and after the write, so equal or overlapping networks are never confused.
 - A create is refused only by an ID in the staged file (`API/Subnets.pm:230-232`).
   A create may therefore reuse the ID of a subnet whose deletion is pending, even one that belonged to another VNet.
-  The pending view lists an entry under its staged VNet (`SDN.pm:174-175`), so the pending view of the sent VNet does not show the deleted entry.
+  The pending view lists an entry that is staged under its staged VNet (`SDN.pm:174-175`), so the pending view of the sent VNet does not show the deleted entry.
   The subnet then moves to the sent VNet at the next apply, and the create preview warns about it.
   The post-write check reads the staged subnets of the sent VNet and compares the exact ID, its VNet and every field the plan sets, so a subnet that ends up in another VNet is never reported as a success.
 - An update merges the named fields into the staged subnet and removes only the `delete` keys (`API/Subnets.pm:295-302`).
@@ -128,7 +128,7 @@ Read in `API/Subnets.pm`, `SubnetPlugin.pm`, `Subnets.pm`, `Ipams.pm` and `Ipams
 - The update checks the digest right after it finds the subnet (`API/Subnets.pm:289-291`), and the tool reads that digest from the staged list.
 - A delete does not check that the subnet exists (`API/Subnets.pm:356`), and the tool checks it in the staged list.
 - Every staged entry also carries `id`, `cidr`, `zone`, `network`, `mask` and `dhcp-range`, which Proxmox derives from the ID and the stored DHCP ranges (`Subnets.pm:19-38`, `API/Subnets.pm:26-35`).
-  The post-write check of a create compares these only when the plan sets them, because the exact ID already fixes them.
+  The post-write check of a create compares these only when the plan sets them, because the exact ID fixes all of them except `dhcp-range`, which this create never sends.
 
 Each handler runs its checks, its IPAM calls and the configuration write in this order:
 
@@ -420,5 +420,5 @@ Each phase is a separate reviewed pull request, and nothing is enabled before it
 - Whether the `published-current` capture matches pve-network `1dd2e3c` exactly.
   Only the zone schema was compared.
 - The contents of `interfaces.d/sdn` that `simple` and `vlan` zones generate, and how a VLAN zone attaches to a non-VLAN-aware bridge.
-  The zone plugins were not reviewed.
+  The parts of the zone plugins cited above were reviewed, the rest was not.
 - Which objects a given account's views hide on a running system.

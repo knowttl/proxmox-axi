@@ -1,3 +1,4 @@
+import { canonicalJson } from './canonical.js'
 import { buildPath, selectContract, validateResponse, type Contract } from './contract.js'
 import type { Credentials } from './credentials.js'
 import { Failure } from './errors.js'
@@ -23,12 +24,6 @@ async function readRules(credentials: Credentials, path: string, values: Record<
 // Positions are verified separately; a future provider digest is not predicted.
 function settings(rule: Rule): Rule {
   return Object.fromEntries(Object.entries(rule).filter(([name]) => !['digest', 'pos', 'errors'].includes(name)))
-}
-
-function canonical(value: unknown): string {
-  const ordered = (item: unknown): unknown => Array.isArray(item) ? item.map(ordered) : item && typeof item === 'object' ?
-    Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => [key, ordered(child)])) : item
-  return JSON.stringify(ordered(value))
 }
 
 // Attach the verified native digest to position-based request values.
@@ -104,10 +99,10 @@ export async function verifyRules(credentials: Credentials, contract: Contract, 
     }
   }
   catch { throw new Failure('INVALID_RESPONSE', 'Post-write ordered-rule verification is unavailable.', 'Retain uncertainty; inspect rules privately without retry or automatic deletion.') }
-  if (plan.referencedGroup && canonical(referenced) !== canonical(plan.referencedGroup.rules)) {
+  if (plan.referencedGroup && canonicalJson(referenced) !== canonicalJson(plan.referencedGroup.rules)) {
     throw new Failure('INVALID_RESPONSE', 'Referenced group differs from the confirmed definition.', 'Retain uncertainty; inspect the shared group privately without retry or automatic detachment.')
   }
-  if (canonical(observed.map(settings)) !== canonical(plan.after.map(settings))) {
+  if (canonicalJson(observed.map(settings)) !== canonicalJson(plan.after.map(settings))) {
     throw new Failure('INVALID_RESPONSE', 'Observed ordered rules differ from the confirmed plan.', 'Retain uncertainty; inspect rules privately without retrying or automatically deleting anything.')
   }
 }

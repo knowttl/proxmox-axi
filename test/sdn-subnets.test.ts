@@ -46,8 +46,11 @@ test('SDN subnet create, update and delete under the held lock with the IPAM gat
     const [zone, network, mask] = name.split('-')
     return { 'dhcp-range': [], ...entry, id: name, cidr: `${network}/${mask}`, zone, network, mask, subnet: name }
   }
+  // Perl does not fix the key order of a hash, so each read returns the DHCP ranges in the other order.
+  let reads = 0
+  const ranges = (value: unknown) => (value as Row[]).map(range => Object.fromEntries(reads % 2 ? Object.entries(range).reverse() : Object.entries(range)))
   const stagedSubnets = (vnet: string) => [...fake.config.entries()].filter(([name, entry]) => entry.vnet === vnet && !fake.hidden.has(name)).sort()
-    .map(([name, entry]) => ({ ...render(name, entry), digest: digest(fake.config) }))
+    .map(([name, entry]) => { const row = render(name, entry); return { ...row, 'dhcp-range': ranges(row['dhcp-range']), digest: digest(fake.config) } })
   // A simplified pending_config: the staged vnet decides the list an entry is in, and its digest is null.
   const pendingSubnets = (vnet: string) => [...new Set([...fake.running.keys(), ...fake.config.keys()])].filter(name => !fake.hidden.has(name)).sort().flatMap(name => {
     const running = fake.running.get(name), current = fake.config.get(name)
@@ -146,7 +149,7 @@ test('SDN subnet create, update and delete under the held lock with the IPAM gat
         return send(200, { data: [...fake.ipams.entries()].filter(([name, type]) => !fake.hidden.has(name) && (!url.searchParams.get('type') || url.searchParams.get('type') === type))
           .map(([name, type]) => ({ ipam: name, type, digest: digest(fake.ipams) })) })
       }
-      if (path && !path[2]) return send(200, { data: url.searchParams.get('pending') === '1' ? pendingSubnets(path[1]!) : stagedSubnets(path[1]!) })
+      if (path && !path[2]) return send(200, { data: url.searchParams.get('pending') === '1' ? pendingSubnets(path[1]!) : (reads++, stagedSubnets(path[1]!)) })
       if (url.searchParams.get('pending') !== '1') return send(404, {})
       if (route === '/cluster/sdn/fabrics/all') return send(200, { data: { fabrics: [], nodes: [] } })
       return send(200, { data: [] })
@@ -238,6 +241,8 @@ test('SDN subnet create, update and delete under the held lock with the IPAM gat
     // The IPAM read is filtered to the pve type, so no other IPAM entry with its credentials is ever returned.
     assert.ok(requests.slice(from).some(row => row.path === '/api2/json/cluster/sdn/ipams?type=pve'))
 
+    const stored = [{ 'start-address': '198.51.100.20', 'end-address': '198.51.100.30' }]
+    fake.config.get('zones-198.51.100.0-24')!['dhcp-range'] = stored
     const update = await confirmed('set', subnet, { vnet: 'vneta', subnet: 'zones-198.51.100.0-24', gateway: '198.51.100.254', ...ref })
     assert.equal(update.preview.frame.payload.before.gateway, '198.51.100.1')
     assert.equal(update.preview.frame.payload.after.gateway, '198.51.100.254')
@@ -250,7 +255,7 @@ test('SDN subnet create, update and delete under the held lock with the IPAM gat
 
     const cleared = await confirmed('set', subnet, { vnet: 'vneta', subnet: 'zones-198.51.100.0-24', delete: 'gateway', ...ref })
     assert.equal(cleared.result.value.status, 'success', JSON.stringify(cleared.result.value))
-    assert.deepEqual(fake.config.get('zones-198.51.100.0-24'), { type: 'subnet', vnet: 'vneta' })
+    assert.deepEqual(fake.config.get('zones-198.51.100.0-24'), { type: 'subnet', vnet: 'vneta', 'dhcp-range': stored })
     assert.deepEqual(fake.ipam.get('zones 198.51.100.0/24'), [])
 
     const removal = await confirmed('delete', subnet, { vnet: 'vneta', subnet: 'zones-198.51.100.0-24', ...ref })

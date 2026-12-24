@@ -112,7 +112,7 @@ proxmox-axi set '/cluster/sdn/vnets/{vnet}/subnets/{subnet}' --body-file '<absol
 proxmox-axi delete '/cluster/sdn/vnets/{vnet}/subnets/{subnet}' --body-file '<absolute-protected-request-file>' --profile '<profile>' --preview
 ```
 
-A create takes `vnet`, `subnet` as a CIDR and `gateway`, and Proxmox names the subnet `<zone>-<network>-<mask>` from the exact CIDR text.
+A create takes `vnet`, `subnet` as a CIDR and an optional `gateway`, and Proxmox names the subnet `<zone>-<network>-<mask>` from the exact CIDR text.
 An update or delete takes `vnet` and that staged `subnet` ID, and the subnet must belong to that VNet.
 An update sets `gateway` or names it in `delete`.
 SNAT, DHCP ranges, the DHCP DNS server, the DNS zone prefix and a supplied `digest` are refused.

@@ -1,3 +1,4 @@
+import { canonicalJson } from './canonical.js'
 import { buildPath, selectContract, validateResponse, type Contract, type SdnObject, type SdnParent } from './contract.js'
 import type { Credentials } from './credentials.js'
 import { Failure, type LockRefusal } from './errors.js'
@@ -43,7 +44,7 @@ const objectRefusals: Partial<Record<LockRefusal, [code: string, message: string
   'tag-refused': ['SDN_TAG_REFUSED', 'Proxmox refused the tag for the type of this zone.', 'A vlan zone VNet needs a tag from 1 to 4096, and a simple zone VNet takes none.'],
   'subnet-exists': ['SDN_OBJECT_EXISTS', 'A subnet with this ID already exists in the zone, possibly in a VNet this account cannot see.', 'Choose another network, or remove the existing subnet first.'],
   'subnet-on-vlanaware': ['SDN_VNET_VLANAWARE', 'Proxmox refuses subnets on a VLAN-aware VNet.', 'Use a VNet that is not VLAN-aware.'],
-  'gateway-outside-subnet': ['SDN_GATEWAY_REFUSED', 'Proxmox refused the gateway because it is not in the subnet.', 'Choose a gateway inside the subnet. Only an IPv4 /32 subnet takes a gateway outside it.'],
+  'gateway-outside-subnet': ['SDN_GATEWAY_REFUSED', 'Proxmox refused the gateway because it is not in the subnet.', 'Choose a gateway inside the subnet. Only an IPv4 gateway of an IPv4 /32 subnet may lie outside it.'],
 }
 
 // The subnet view is read once per visible VNet, so a hidden VNet's subnets stay unknown.
@@ -177,7 +178,7 @@ async function checkParents(credentials: Credentials, release: string, parent: S
 function same(object: SdnObject, generated: string[], expected: Entry, observed: Entry): boolean {
   // Proxmox stores a list as sorted unique names, and returns a boolean as 0 or 1.
   const normal = (name: string, value: unknown) => object.lists?.includes(name) ? [...new Set(String(value).split(','))].sort().join(',') :
-    typeof value === 'boolean' ? String(Number(value)) : typeof value === 'object' ? JSON.stringify(value) : String(value)
+    typeof value === 'boolean' ? String(Number(value)) : typeof value === 'object' ? canonicalJson(value) : String(value)
   // A field Proxmox adds on its own, such as the MAC address of a simple zone VNet, is compared only when the plan sets it.
   const keys = (entry: Entry) => Object.keys(entry).filter(name => name !== 'digest' && (Object.hasOwn(expected, name) || !generated.includes(name))).sort()
   return keys(expected).join() === keys(observed).join() && keys(expected).every(name => normal(name, expected[name]) === normal(name, observed[name]))
