@@ -16,17 +16,24 @@ function usesBridge(rows: { key?: unknown, value?: unknown, pending?: unknown }[
 
 async function guestConfig(credentials: Credentials, release: string, type: 'qemu' | 'lxc', node: string, vmid: number) {
   const contract = selectContract('GET', `/nodes/{node}/${type}/{vmid}/pending`, release)
+  const malformed = () => new Failure('INVALID_RESPONSE', `A ${labels[type]} guest configuration read returned rows that are not a guest configuration. A guest that cannot be read is never treated as free of references.`,
+    'Inspect the guest configurations privately before previewing again.')
+  let rows: { key?: unknown, value?: unknown, pending?: unknown }[]
   try {
-    return validateResponse(await executeRead(credentials, buildPath(contract, { node, vmid })), contract.returns) as { key?: unknown, value?: unknown, pending?: unknown }[]
+    rows = validateResponse(await executeRead(credentials, buildPath(contract, { node, vmid })), contract.returns) as typeof rows
   } catch (error) {
     // A guest that cannot be read is never treated as free of references.
     if (error instanceof Failure && error.httpStatus === 403) {
       throw new Failure('PERMISSION_DENIED', `Proxmox denied a ${labels[type]} guest configuration read for the guest reference check. A guest that cannot be read is never treated as free of references.`,
         'The vendored contract documents VM.Audit on /vms/{vmid}.', 1, 403)
     }
+    if (error instanceof Failure && error.code === 'INVALID_RESPONSE') throw malformed()
     throw new Failure('GUEST_READ_FAILED', `A ${labels[type]} guest configuration could not be read for the guest reference check. A guest that cannot be read is never treated as free of references.`,
       'Bring every node that hosts a visible guest online, then preview again.')
   }
+  // Both guest types always list the digest of the configuration file, so an empty list is not a real guest.
+  if (!rows.length) throw malformed()
+  return rows
 }
 
 // Reads every guest this account can see, on every node, and lists those with a NIC on the bridge.

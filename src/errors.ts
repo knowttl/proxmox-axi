@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http'
 import type { PrivateResults } from './private-results.js'
 
 export type LockRefusal = 'invalid-lock-token' | 'pending-changes' | 'modified-configuration' | 'zone-exists' | 'zone-in-use' | 'vnet-exists' |
-  'vnet-has-subnets' | 'zone-change-has-subnets' | 'vlanaware-has-subnets' | 'tag-in-use' | 'tag-refused'
+  'vnet-has-subnets' | 'zone-change-has-subnets' | 'vlanaware-has-subnets' | 'tag-in-use' | 'tag-refused' | 'subnet-exists' | 'subnet-on-vlanaware' | 'gateway-outside-subnet'
 
 export class Failure extends Error {
   // Set only from the exact pve-manager reply that the named interface is absent from the parsed file.
@@ -23,10 +23,11 @@ export function httpFailure(status: number, operation: 'Request' | 'Transfer'): 
 }
 
 // pve-network lock_sdn_config dies before running the operation, and the lock handler dies before creating a token.
-// The zone and VNet handlers raise these inside the locked step before they write the configuration.
+// The zone, VNet and subnet handlers raise these inside the locked step before they write the configuration or call IPAM.
 // Perl appends the source location to a message without a newline, the JSON message keeps its newline and the status line keeps only the first line.
 // A parameter exception is stringified by lock_sdn_domain into its status line and one line per field, so its status line alone matches nothing.
 const sdnId = '[A-Za-z][A-Za-z0-9]{1,7}', perl = (file: string) => ` at /usr/share/perl5/PVE/${file.replaceAll('.', '\\.')} line [0-9]{1,6}\\.`
+const address = '[0-9A-Fa-f.:]{2,45}', subnetId = `${sdnId}-${address}-[0-9]{1,3}`
 const parameter = (field: string, text: string) => new RegExp(`^400 Parameter verification failed\\.\\n${field}: ${text}$`)
 const refusals: [LockRefusal, RegExp][] = [
   ['invalid-lock-token', new RegExp(`^invalid lock token provided!${perl('Network/SDN.pm')}$`)],
@@ -40,6 +41,9 @@ const refusals: [LockRefusal, RegExp][] = [
   ['vlanaware-has-subnets', parameter('vlanaware', 'vlanaware vnet is not compatible with subnets')],
   ['tag-in-use', parameter('tag', `tag [1-9][0-9]{0,7} already exist in vnet ${sdnId}`)],
   ['tag-refused', parameter('tag', '(?:missing vlan tag|vlan tag max value is 4096|vlan tag is not allowed on simple zone)')],
+  ['subnet-exists', new RegExp(`^sdn subnet object ID '(${subnetId})' already defined$`)],
+  ['subnet-on-vlanaware', parameter('vnet', "you can't add a subnet on a vlanaware vnet")],
+  ['gateway-outside-subnet', parameter('gateway', `${address} is not in subnet ${address}/[0-9]{1,3}`)],
 ]
 function lockRefusal(status: number, message: unknown): Failure['lockRefusal'] {
   if (status !== 500 || typeof message !== 'string') return

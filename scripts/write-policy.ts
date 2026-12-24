@@ -92,7 +92,7 @@ export function reviewWrite(operation: Operation) {
     const deletable = '(?:tag|alias|vlanaware)'
     return { effect: 'write', transport: 'json', secrets: 'private-result', releases: ['published-current'],
       stateBinding: { kind: 'sdn', lockToken: 'require', lockError: `${verb} sdn vnet object failed`, object: { collection: '/cluster/sdn/vnets', id: 'vnet',
-        types: { vnet: { inputs: ['zone', 'tag', 'alias', 'vlanaware'], required: ['zone'] } }, stored: { type: 'vnet' }, generated: ['mac'],
+        types: { vnet: { inputs: ['zone', 'tag', 'alias', 'vlanaware'], required: ['zone'] } }, stored: { type: 'vnet' }, generated: { mac: ['simple'] },
         parent: { collection: '/cluster/sdn/zones', input: 'zone', types: ['simple', 'vlan'] }, guestGate: ['zone', 'tag'],
         refusals: method === 'POST' ? ['vnet-exists', 'tag-in-use', 'tag-refused'] : method === 'PUT' ?
           ['modified-configuration', 'zone-change-has-subnets', 'vlanaware-has-subnets', 'tag-in-use', 'tag-refused'] : ['vnet-has-subnets'] } },
@@ -108,6 +108,34 @@ export function reviewWrite(operation: Operation) {
       reason: `Confirmed ${verb} of an SDN VNet in a simple or vlan zone under the held SDN lock, with the token as a SecretRef${method === 'PUT' ? ' and the staged file digest read by the tool' : ''}${method === 'POST' ? '' : ', refused while a visible guest has a NIC on the VNet when the VNet is deleted or its zone or tag changes'}. Port isolation, VNet firewall and VNet IP routes are refused.`,
       reconciliation: { kind: 'none', reason: 'A lost edit response is uncertain. Keep the token, read the pending VNet view privately, and never retry automatically.' },
       privileges: operation.permissions, response: operation.returns, source: `Pinned pve-network API2/Network/SDN/Vnets.pm ${verb} with lock_sdn_config, VnetPlugin.pm and the simple and vlan zone vnet_update_hook.` }
+  }
+  if (operation.allowtoken !== 0 && operation.parameters.properties?.['lock-token'] && ((method === 'POST' && path === '/cluster/sdn/vnets/{vnet}/subnets' && name === 'create') ||
+    (path === '/cluster/sdn/vnets/{vnet}/subnets/{subnet}' && ((method === 'PUT' && name === 'update') || (method === 'DELETE' && name === 'delete'))))) {
+    const verb = ({ POST: 'create', PUT: 'update', DELETE: 'delete' } as Record<string, string>)[method]!
+    const ipam = ({ POST: 'adds the subnet and its gateway to IPAM', PUT: 'adds a new gateway to IPAM and removes the old one', DELETE: 'removes the subnet from IPAM' } as Record<string, string>)[method]!
+    return { effect: 'write', transport: 'json', secrets: 'private-result', releases: ['published-current'],
+      stateBinding: { kind: 'sdn', lockToken: 'require', lockError: `${verb} sdn subnet object failed`, object: { collection: '/cluster/sdn/vnets/{vnet}/subnets', id: 'subnet',
+        types: { subnet: { inputs: ['vnet', 'gateway'], required: ['vnet'] } }, stored: { type: 'subnet' },
+        generated: Object.fromEntries(['id', 'cidr', 'zone', 'network', 'mask', 'dhcp-range'].map(field => [field, ['vnet']])),
+        parent: { collection: '/cluster/sdn/vnets', input: 'vnet', types: ['vnet'], parent: { collection: '/cluster/sdn/zones', input: 'zone', types: ['simple', 'vlan'],
+          parent: { collection: '/cluster/sdn/ipams', input: 'ipam', types: ['pve'], query: { type: 'pve' } } } },
+        createId: { parentField: 'zone' },
+        uncertain: 'IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.',
+        refusals: method === 'POST' ? ['subnet-exists', 'subnet-on-vlanaware', 'gateway-outside-subnet'] : method === 'PUT' ? ['modified-configuration', 'subnet-on-vlanaware', 'gateway-outside-subnet'] : [] } },
+      allowedInputs: ['vnet', 'subnet', 'lock-token', ...(method === 'POST' ? ['type', 'gateway'] : method === 'PUT' ? ['gateway', 'delete'] : [])],
+      requiredInputs: ['vnet', 'subnet', 'lock-token'], sensitiveInputs: ['lock-token'], ...(method === 'POST' ? { fixedInputs: { type: 'subnet' } } : {}),
+      inputFormats: { subnet: method === 'POST' ? 'pve-sdn-subnet-cidr' : 'pve-sdn-subnet-staged-id', ...(method !== 'DELETE' ? { gateway: 'pve-sdn-gateway' } : {}) },
+      inputPatterns: { vnet: '^[A-Za-z][A-Za-z0-9]{1,7}$(?![\\s\\S])', ...(method === 'PUT' ? { delete: '^gateway$(?![\\s\\S])' } : {}) },
+      confirmationWarnings: [
+        { message: 'STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock.' },
+        { message: `IPAM IS IMMEDIATE: in a zone with the pve IPAM, Proxmox ${ipam} at once, before it writes the staged configuration. This IPAM change is not pending, an SDN rollback does not undo it, and a failure part way can leave IPAM changed.` },
+        ...(method === 'POST' ? [{ message: 'HIDDEN SUBNET: the subnet ID is the zone and the exact network text, so another spelling of the same network or an overlapping network is a separate subnet. A subnet with this ID in another VNet of the zone, possibly one this account cannot see, makes Proxmox refuse the create and nothing changes. One that is pending deletion is replaced by this subnet at the next apply.' }] : []),
+        ...(method === 'PUT' ? [{ message: 'GATEWAY CHANGE: in a simple zone the gateway is an address on the VNet bridge, so deleting or changing it removes the old address at the next apply, and guests on the VNet that route through it lose that gateway.' }] : []),
+        ...(method === 'DELETE' ? [{ message: 'SUBNET DELETION: explicitly confirm the selected subnet. In a simple zone its gateway is an address on the VNet bridge, so guests on the VNet that route through it lose that gateway at the next apply.' }] : []),
+      ],
+      reason: `Confirmed ${verb} of an SDN subnet in a simple or vlan zone with no IPAM or the pve IPAM, under the held SDN lock, with the token as a SecretRef${method === 'PUT' ? ' and the staged file digest read by the tool' : ''}. SNAT, DHCP ranges, the DHCP DNS server and the DNS zone prefix are refused.`,
+      reconciliation: { kind: 'none', reason: 'A lost edit response is uncertain, and IPAM may already have changed. Keep the token, read the pending subnet view of the VNet privately, and never retry automatically.' },
+      privileges: operation.permissions, response: operation.returns, source: `Pinned pve-network API2/Network/SDN/Subnets.pm ${verb} with lock_sdn_config, SubnetPlugin.pm on_update_hook, Subnets.pm and the pve IPAM plugin.` }
   }
   if (operation.allowtoken !== 0 && ((method === 'POST' && path === '/cluster/firewall/groups' && name === 'create_security_group') ||
     (method === 'DELETE' && path === '/cluster/firewall/groups/{group}' && name === 'delete_security_group'))) {

@@ -1,4 +1,5 @@
-import { buildPath, selectContract, validateResponse, type Contract, type SdnObject } from './contract.js'
+import { canonicalJson } from './canonical.js'
+import { buildPath, selectContract, validateResponse, type Contract, type SdnObject, type SdnParent } from './contract.js'
 import type { Credentials } from './credentials.js'
 import { Failure, type LockRefusal } from './errors.js'
 import { guestReferences, type GuestReferences } from './guest-references.js'
@@ -12,6 +13,7 @@ export interface SdnPlan {
   warnings: string[]
   note?: string
   plan?: SdnEdit
+  generated?: string[]
 }
 
 type Entry = Record<string, unknown>
@@ -29,7 +31,7 @@ export const visibilityLimits = [
   'A hidden guest that uses the VNet is not found and may lose connectivity.',
 ]
 
-// Every refusal listed here is raised before the handler writes the configuration.
+// Every refusal listed here is raised before the handler writes the configuration or makes its first IPAM call.
 const objectRefusals: Partial<Record<LockRefusal, [code: string, message: string, help: string]>> = {
   'modified-configuration': ['SDN_CONFIGURATION_CHANGED', 'The staged configuration changed after the preview.', 'Preview the edit again and compare the new plan.'],
   'zone-exists': ['SDN_OBJECT_EXISTS', 'An object with this ID already exists, possibly one this account cannot see.', 'Choose another ID.'],
@@ -40,6 +42,9 @@ const objectRefusals: Partial<Record<LockRefusal, [code: string, message: string
   'vlanaware-has-subnets': ['SDN_SUBNETS_EXIST', 'The VNet has subnets, possibly ones this account cannot see, so Proxmox refuses to make it VLAN-aware.', 'Read the subnet view of this VNet privately.'],
   'tag-in-use': ['SDN_TAG_IN_USE', 'Another VNet in this zone, possibly one this account cannot see, already uses this tag.', 'Choose another tag.'],
   'tag-refused': ['SDN_TAG_REFUSED', 'Proxmox refused the tag for the type of this zone.', 'A vlan zone VNet needs a tag from 1 to 4096, and a simple zone VNet takes none.'],
+  'subnet-exists': ['SDN_OBJECT_EXISTS', 'A subnet with this ID already exists in the zone, possibly in a VNet this account cannot see.', 'Choose another network, or remove the existing subnet first.'],
+  'subnet-on-vlanaware': ['SDN_VNET_VLANAWARE', 'Proxmox refuses subnets on a VLAN-aware VNet.', 'Use a VNet that is not VLAN-aware.'],
+  'gateway-outside-subnet': ['SDN_GATEWAY_REFUSED', 'Proxmox refused the gateway because it is not in the subnet.', 'Choose a gateway inside the subnet. Only an IPv4 gateway of an IPv4 /32 subnet may lie outside it.'],
 }
 
 // The subnet view is read once per visible VNet, so a hidden VNet's subnets stay unknown.
@@ -101,7 +106,7 @@ export async function prepareSdn(credentials: Credentials, contract: Contract, v
       throw new Failure('SDN_LOCK_NOT_HELD', 'No lock taken in this journal with this token is still held.', 'Take the lock with proxmox-axi create /cluster/sdn/lock, then preview the edit with its token.')
     }
     const plan = await planEdit(credentials, contract, values, binding.object)
-    return { binding: { sdnSession: records, sdnObject: plan.observed }, session, records, plan: plan.edit, warnings: plan.edit.guests ? visibilityLimits : [] }
+    return { binding: { sdnSession: records, sdnObject: plan.observed }, session, records, plan: plan.edit, generated: plan.generated, warnings: plan.edit.guests ? visibilityLimits : [] }
   }
   return { binding: { sdnSession: records }, session, records,
     ...(contract.method === 'DELETE' && contract.path === lockPath ? { note: 'Released, or no lock was held. Proxmox accepts any token when no lock exists, so success does not prove that this token held the lock.' } : {}),
@@ -121,11 +126,9 @@ async function planEdit(credentials: Credentials, contract: Contract, values: Re
   const target = Object.fromEntries(Object.entries(values).filter(([name]) => object.collection.includes(`{${name}}`)))
   const staged = entries(await readView(credentials, object.collection, target, contract.release, true))
   const pendingView = entries(await readView(credentials, object.collection, target, contract.release))
-  const id = values[object.id]
-  const current = staged.find(entry => entry[object.id] === id)
-  const { digest, ...before } = current ?? {}
-  if (contract.method === 'POST' && current) throw new Failure('SDN_OBJECT_EXISTS', 'A visible staged object already uses this ID.', 'Choose another ID, or update the existing object.')
-  if (contract.method !== 'POST' && !current) throw new Failure('NOT_FOUND_OR_HIDDEN', 'The object is not in the staged configuration this account can see.', 'Read the pending view privately and select a visible object.')
+  const located = contract.method === 'POST' ? undefined : staged.find(entry => entry[object.id] === values[object.id])
+  if (contract.method !== 'POST' && !located) throw new Failure('NOT_FOUND_OR_HIDDEN', 'The object is not in the staged configuration this account can see.', 'Read the pending view privately and select a visible object.')
+  const { digest, ...before } = located ?? {}
   const type = String(contract.method === 'POST' ? values.type ?? object.stored?.type : before.type)
   const admitted = object.types[type]
   if (!admitted) throw outOfScope()
@@ -134,6 +137,10 @@ async function planEdit(credentials: Credentials, contract: Contract, values: Re
   if (contract.method === 'PUT' && (Object.keys(fields).some(name => name !== object.id && !admitted.inputs.includes(name)) ||
     deleted.some(name => !admitted.inputs.includes(name) || admitted.required?.includes(name)))) throw outOfScope()
   const parents = object.parent ? await checkParents(credentials, contract.release, object.parent, [before[object.parent.input], fields[object.parent.input]]) : undefined
+  // The parent the object has after the edit decides its generated fields and, on a create, its staged ID.
+  const parent = object.parent && parents?.[0]?.find(entry => entry[object.parent!.input] === (fields[object.parent!.input] ?? before[object.parent!.input]))
+  const id = contract.method === 'POST' && object.createId ? `${parent?.[object.createId.parentField]}-${String(values[object.id]).replace('/', '-')}` : values[object.id]
+  if (contract.method === 'POST' && staged.some(entry => entry[object.id] === id)) throw new Failure('SDN_OBJECT_EXISTS', 'A visible staged object already uses this ID.', 'Choose another ID, or update the existing object.')
   const gated = object.guestGate && (contract.method === 'DELETE' || (contract.method === 'PUT' &&
     object.guestGate.some(name => deleted.includes(name) ? Object.hasOwn(before, name) : Object.hasOwn(fields, name) && String(fields[name]) !== String(before[name]))))
   const guests = gated ? await guestReferences(credentials, contract.release, String(id)) : undefined
@@ -147,48 +154,57 @@ async function planEdit(credentials: Credentials, contract: Contract, values: Re
     if (typeof digest !== 'string' || !digest) throw new Failure('INVALID_RESPONSE', 'The staged configuration has no digest.', 'Inspect the staged view and do not edit without the native digest guard.')
     values.digest = digest
   }
-  const after = contract.method === 'DELETE' ? null : contract.method === 'POST' ? { ...object.stored, ...fields } :
+  const after = contract.method === 'DELETE' ? null : contract.method === 'POST' ? { ...object.stored, ...fields, [object.id]: id } :
     Object.fromEntries(Object.entries({ ...before, ...fields }).filter(([name]) => !deleted.includes(name)))
-  const edit: SdnEdit = { before: current ? before : null, after, pending: pendingView.find(entry => entry[object.id] === id) ?? null, visibility: 'unknown', ...(guests ? { guests } : {}) }
-  return { edit, observed: { staged, pending: pendingView, ...(parents ? { parents } : {}) } }
+  const edit: SdnEdit = { before: located ? before : null, after, pending: pendingView.find(entry => entry[object.id] === id) ?? null, visibility: 'unknown', ...(guests ? { guests } : {}) }
+  const generated = Object.entries(object.generated ?? {}).filter(([, types]) => types.includes(String(parent?.type))).map(([name]) => name)
+  return { edit, generated, observed: { staged, pending: pendingView, ...(parents ? { parents } : {}) } }
 }
 
-// The parent must be visible to check its type, so a hidden parent refuses the edit instead of passing it.
-async function checkParents(credentials: Credentials, release: string, parent: NonNullable<SdnObject['parent']>, ids: unknown[]) {
-  const staged = entries(await readView(credentials, parent.collection, {}, release, true))
-  for (const id of new Set(ids.filter(value => value !== undefined))) {
-    const found = staged.find(entry => entry[parent.input] === id)
-    if (!found) throw new Failure('NOT_FOUND_OR_HIDDEN', `The ${parent.input} is not in the staged configuration this account can see, so its type cannot be checked.`, `Select a visible ${parent.input} of type ${parent.types.join(' or ')}.`)
-    if (!parent.types.includes(String(found.type))) throw outOfScope()
-  }
-  return staged
+// Each parent must be visible to check its type, so a hidden parent refuses the edit instead of passing it.
+async function checkParents(credentials: Credentials, release: string, parent: SdnParent, ids: unknown[]): Promise<Entry[][]> {
+  const wanted = [...new Set(ids.filter(value => value !== undefined))]
+  if (!wanted.length) return []
+  const staged = entries(await readView(credentials, parent.collection, parent.query ?? {}, release, true))
+  const found = wanted.map(id => {
+    const entry = staged.find(row => row[parent.input] === id)
+    if (!entry) throw new Failure('NOT_FOUND_OR_HIDDEN', `The ${parent.input} is not in the staged configuration this account can see, so its type cannot be checked.`, `Select a visible ${parent.input} of type ${parent.types.join(' or ')}.`)
+    if (!parent.types.includes(String(entry.type))) throw outOfScope()
+    return entry
+  })
+  return [staged, ...parent.parent ? await checkParents(credentials, release, parent.parent, found.map(entry => entry[parent.parent!.input])) : []]
 }
 
-function same(object: SdnObject, expected: Entry, observed: Entry): boolean {
+function same(object: SdnObject, generated: string[], expected: Entry, observed: Entry): boolean {
   // Proxmox stores a list as sorted unique names, and returns a boolean as 0 or 1.
   const normal = (name: string, value: unknown) => object.lists?.includes(name) ? [...new Set(String(value).split(','))].sort().join(',') :
-    typeof value === 'boolean' ? String(Number(value)) : String(value)
+    typeof value === 'boolean' ? String(Number(value)) : typeof value === 'object' ? canonicalJson(value) : String(value)
   // A field Proxmox adds on its own, such as the MAC address of a simple zone VNet, is compared only when the plan sets it.
-  const keys = (entry: Entry) => Object.keys(entry).filter(name => name !== 'digest' && (Object.hasOwn(expected, name) || !object.generated?.includes(name))).sort()
+  const keys = (entry: Entry) => Object.keys(entry).filter(name => name !== 'digest' && (Object.hasOwn(expected, name) || !generated.includes(name))).sort()
   return keys(expected).join() === keys(observed).join() && keys(expected).every(name => normal(name, expected[name]) === normal(name, observed[name]))
 }
 
-export async function verifySdn(credentials: Credentials, contract: Contract, values: Record<string, unknown>, plan: SdnEdit): Promise<void> {
+export async function verifySdn(credentials: Credentials, contract: Contract, values: Record<string, unknown>, sdn: SdnPlan): Promise<void> {
   const binding = contract.policy.stateBinding
-  if (binding?.kind !== 'sdn' || !binding.object) return
-  const object = binding.object
+  if (binding?.kind !== 'sdn' || !binding.object || !sdn.plan) return
+  const object = binding.object, plan = sdn.plan
   let observed: Entry | undefined
   try {
     const target = Object.fromEntries(Object.entries(values).filter(([name]) => object.collection.includes(`{${name}}`)))
-    observed = entries(await readView(credentials, object.collection, target, contract.release, true)).find(entry => entry[object.id] === values[object.id])
+    observed = entries(await readView(credentials, object.collection, target, contract.release, true)).find(entry => entry[object.id] === planned(object, plan))
   } catch { throw new Failure('INVALID_RESPONSE', 'Post-write SDN verification is unavailable.', 'Retain uncertainty and read the pending view privately, without retrying.') }
-  if (plan.after ? !observed || !same(object, plan.after, observed) : observed) {
+  if (plan.after ? !observed || !same(object, sdn.generated ?? [], plan.after, observed) : observed) {
     throw new Failure('INVALID_RESPONSE', 'The staged object differs from the confirmed plan.', 'Retain uncertainty and read the pending view privately, without retrying.')
   }
 }
 
+// The staged ID the plan edits, which a create may derive from more than the ID input.
+function planned(object: SdnObject, plan: SdnEdit): unknown {
+  return (plan.after ?? plan.before)?.[object.id]
+}
+
 // Each refusal comes from a check that runs before the provider changes anything, so the request is known not to be applied.
-export function sdnRefusal(contract: Contract, error: unknown, values: Record<string, unknown>): Failure | undefined {
+export function sdnRefusal(contract: Contract, error: unknown, plan?: SdnEdit): Failure | undefined {
   const binding = contract.policy.stateBinding
   if (binding?.kind !== 'sdn' || !(error instanceof Failure) || error.lockRefusal?.context !== binding.lockError) return
   const { reason, subject } = error.lockRefusal
@@ -196,7 +212,7 @@ export function sdnRefusal(contract: Contract, error: unknown, values: Record<st
   if (mapped) {
     // Only a refusal this operation can raise counts, and one that names an object must name the object that was sent.
     const object = binding.object
-    if (!object?.refusals.includes(reason) || (subject !== undefined && subject !== values[object.id])) return
+    if (!object?.refusals.includes(reason) || (subject !== undefined && (!plan || subject !== planned(object, plan)))) return
     return new Failure(mapped[0], `${mapped[1]} Nothing was changed.`, mapped[2], 1, 500)
   }
   if (reason === 'pending-changes') {

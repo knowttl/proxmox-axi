@@ -5,6 +5,7 @@ import { lstat, mkdir, open, readFile, readdir, rename, rm, rmdir, unlink } from
 import { constants, watch } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { canonicalJson } from './canonical.js'
 import { Failure } from './errors.js'
 import { readPrivateFile, replacePrivateFile } from './private-file.js'
 import { windowsProtection } from './windows-acl.js'
@@ -115,9 +116,7 @@ export class Journal {
   }
 
   fingerprint(value: unknown): string {
-    const canonical = (item: unknown): unknown => Array.isArray(item) ? item.map(canonical) : item && typeof item === 'object' ?
-      Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)).map(([name, child]) => [name, canonical(child)])) : item
-    return createHmac('sha256', this.key).update(JSON.stringify(canonical(value))).digest('hex')
+    return createHmac('sha256', this.key).update(canonicalJson(value)).digest('hex')
   }
 
   newId(): string { return randomUUID() }

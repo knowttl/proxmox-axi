@@ -1,6 +1,11 @@
 // Both invocation discovery and runtime validation must recognize the same reviewed inline format.
 const octet = '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
 const ipv4 = `${octet}(?:\\.${octet}){3}`
+const hex = '[0-9A-Fa-f]{1,4}'
+const ipv6 = [Array(8).fill(hex).join(':'), ...Array.from({ length: 8 }, (_, left) =>
+  Array.from({ length: 8 - left }, (_, right) => `${Array(left).fill(hex).join(':')}::${Array(right).fill(hex).join(':')}`)).flat()].join('|')
+// pve-common accepts an IPv4 mask from 8 to 32 and an IPv6 mask from 8 to 128 for an SDN subnet.
+const subnet = (separator: string) => `(?:${ipv4}${separator}(?:[89]|[12][0-9]|3[0-2])|(?:${ipv6})${separator}(?:[89]|[1-9][0-9]|1[01][0-9]|12[0-8]))`
 const dnsLabel = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
 const dnsName = `${dnsLabel}(?:\\.${dnsLabel})*`
 function sshKeysPattern(encoded: boolean): string {
@@ -25,9 +30,6 @@ export function namedFormatPattern(name: string): string | undefined {
   if (name === 'pve-firewall-member') return namedFormatPattern('pve-firewall-address')!.replace('^', '^(?!.*\/0$)')
   if (name === 'pve-firewall-comment') return '^[^\\x00-\\x1f\\x7f]{0,1024}(?![\\s\\S])'
   if (name === 'pve-firewall-address') {
-    const hex = '[0-9A-Fa-f]{1,4}'
-    const ipv6 = [Array(8).fill(hex).join(':'), ...Array.from({ length: 8 }, (_, left) =>
-      Array.from({ length: 8 - left }, (_, right) => `${Array(left).fill(hex).join(':')}::${Array(right).fill(hex).join(':')}`)).flat()].join('|')
     return `^(?:${ipv4}(?:/(?:[0-9]|[12][0-9]|3[0-2]))?|(?:${ipv6})(?:/(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?)$(?![\\s\\S])`
   }
   if (name === 'pve-firewall-port') return '^(?:[1-9]|[1-9][0-9]{1,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$'
@@ -36,6 +38,10 @@ export function namedFormatPattern(name: string): string | undefined {
   if (name === 'pve-backup-volume') return backupVolumePattern()
   // pve-node-list also splits on spaces and semicolons upstream, but reviewed SDN zone inputs accept commas only.
   if (name === 'pve-sdn-node-list') return '^[A-Za-z0-9][A-Za-z0-9.-]*(?:,[A-Za-z0-9][A-Za-z0-9.-]*)*$(?![\\s\\S])'
+  // A subnet is created from its CIDR and then named by the staged ID Proxmox derives, zone-network-mask.
+  if (name === 'pve-sdn-subnet-cidr') return `^${subnet('/')}$(?![\\s\\S])`
+  if (name === 'pve-sdn-subnet-staged-id') return `^[A-Za-z][A-Za-z0-9]{1,7}-${subnet('-')}$(?![\\s\\S])`
+  if (name === 'pve-sdn-gateway') return `^(?:${ipv4}|${ipv6})$(?![\\s\\S])`
   if (name === 'pve-backup-vmid-list') return '^[1-9][0-9]{2,8}(?:,[1-9][0-9]{2,8})*$'
   if (name === 'pve-managed-volume') return '^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._:-]*(?:/[A-Za-z0-9][A-Za-z0-9._:-]*)*$'
   if (name === 'openssh-public-keys') return sshKeysPattern(false)
