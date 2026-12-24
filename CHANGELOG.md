@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/knowttl/proxmox-axi/compare/proxmox-axi-v0.2.0...proxmox-axi-v0.2.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* hide overlapping protected values together ([#115](https://github.com/knowttl/proxmox-axi/issues/115)) ([ad72609](https://github.com/knowttl/proxmox-axi/commit/ad726099afaae5591cdb82c3e68389e43fc12699))
+
 ## [0.2.0](https://github.com/knowttl/proxmox-axi/compare/proxmox-axi-v0.1.4...proxmox-axi-v0.2.0) (2026-12-24)
 
 
