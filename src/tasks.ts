@@ -66,10 +66,12 @@ export async function taskOperation(credentials: Credentials, command: string, v
       if (command !== 'wait' || !reloads.some(row => row.reload === 'running') || performance.now() >= deadline) break
       await setTimeout(Math.min(250, Math.max(0, deadline - performance.now())))
     }
-    const settled = reloads && applyOutcome(status, reloads, committed, record.postWriteCheck === 'failed')
-    if (reloads && settled) applied = { reloads, note: settled.note }
+    // Uncertain is final, decided from the stored record, so neither an earlier save nor another process is overwritten.
     await journal.update(record.id, current => {
-      current.status = status = settled?.status ?? mergeTaskStatus(current.status, status)
+      const final = current.status === 'uncertain'
+      const settled = reloads && applyOutcome(status, reloads, committed, final)
+      current.status = status = final ? 'uncertain' : settled?.status ?? mergeTaskStatus(current.status, status)
+      if (reloads && settled) applied = { reloads, note: settled.note }
       if (reloads) current.observation = { at: Date.now(), nodes: reloads }
     })
   }
@@ -107,12 +109,12 @@ async function nodeReloads(credentials: Credentials, nodes: string[], parent: Re
   return reloads
 }
 
-function applyOutcome(parent: TaskStatus, reloads: NodeReload[], uncertain: string, checkFailed: boolean): { status: TaskStatus, note: string } {
+function applyOutcome(parent: TaskStatus, reloads: NodeReload[], uncertain: string, final: boolean): { status: TaskStatus, note: string } {
   const named = (kind: NodeReload['reload']) => reloads.filter(row => row.reload === kind).map(row => row.node)
   const counts = `${named('reloaded').length} of ${reloads.length} nodes have only reload tasks that ended OK.` +
     (['failed', 'running', 'missing', 'unreadable'] as const).map(kind => named(kind).length ? ` ${reloadLabels[kind]} ${named(kind).join(', ')}.` : '').join('') +
     ' Each node lists its reload tasks from the start time of the apply task, so a node whose clock is behind can hide its reload.'
-  if (checkFailed) return { status: 'uncertain', note: `The check after the apply failed, so the outcome stays uncertain whatever the task and the reloads show. ${counts} ${uncertain}` }
+  if (final) return { status: 'uncertain', note: `The journal record is uncertain, so no task or reload result settles it. ${counts} ${uncertain}` }
   if (parent !== 'success') return { status: 'uncertain', note: `The apply task failed after Proxmox committed the SDN configuration, so some nodes may have reloaded and others not. ${counts} ${uncertain}` }
   if (named('reloaded').length === reloads.length) return { status: 'success', note: `${counts} That shows that each reload ran, not that every interface came up as planned, because ifreload only warns for some failures. Read each node's SDN dry-run privately, where no diff means its generated SDN files match the committed configuration.` }
   if (named('running').length && named('running').length + named('reloaded').length === reloads.length) return { status: 'running', note: `${counts} Wait again for the remaining reloads.` }

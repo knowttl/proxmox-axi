@@ -341,6 +341,11 @@ function currentEdits(sent: JournalRecord[], release: string): JournalRecord[] {
   if (epoch.some(record => [apply, rollback].includes(record.operation) && record.status !== 'failed')) {
     throw applyRefusal('SDN_SESSION_UNCERTAIN', 'An apply or rollback in this session since its last commit has an uncertain outcome.', `Read the pending views privately. ${restart}`)
   }
+  // A UPID starts a new edit epoch, but an uncertain apply keeps the session refused until a rollback succeeds or a new lock starts a new session.
+  const settled = sent.findLastIndex(record => record.operation === rollback && record.status === 'success')
+  if (sent.slice(settled + 1).some(record => record.operation === apply && record.status === 'uncertain')) {
+    throw applyRefusal('SDN_SESSION_UNCERTAIN', 'An apply in this session since its last successful rollback has an uncertain outcome.', `Read the pending views privately. ${restart}`)
+  }
   const edits = epoch.filter(record => !own.has(record.operation))
   if (edits.some(record => !record.sdnEdit)) {
     throw applyRefusal('SDN_EDIT_UNRECORDED', 'An edit in this session was journaled without the state fingerprints that apply needs.', `${restart} Then make the edits again.`)

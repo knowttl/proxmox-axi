@@ -72,7 +72,7 @@ The result of a rollback or apply states that the lock is still held and names t
 
 Read in `API/SDN.pm` and `SDN.pm` at `1dd2e3c`:
 
-- Proxmox checks `SDN.Allocate` on `/sdn` before the handler runs, so a 403 changes nothing.
+- Proxmox checks `SDN.Allocate` on `/sdn` before the handler runs, so a 403 that is Proxmox's own JSON answer changes nothing.
 - Inside the lock the only refusal is `invalid lock token provided!`, raised before the rollback code runs (`SDN.pm:292-311`).
   When no lock exists, any token is accepted, so the tool requires a lock this journal took and has not released, as for edits.
 - The rollback has no check of its own that anything is pending.
@@ -275,6 +275,8 @@ A create then has no entry before it, also when it reuses the ID of an applied o
 Apply checks only the edits since the session's last commit or successful rollback.
 Proxmox returns the apply UPID only after the commit returned (`API/SDN.pm:319-335`, `353`), so an apply record with a UPID settles the edits before it, even when its task later fails.
 An apply or rollback in that span that is neither `failed` nor settled is uncertain, and apply refuses until a rollback succeeds or the lock is released and taken again.
+An uncertain apply refuses the same way even when it returned a UPID, so any apply recorded as uncertain since the last successful rollback refuses with `SDN_SESSION_UNCERTAIN`, while the UPID still starts the next edit span.
+Uncertain is final for an SDN apply or rollback record: no task or reload result replaces it with success, running or failed, and following the task only updates its node observation.
 For the edits of one object, in journal order, each outcome must lead to the state that the next edit observed before it, or to the staged state now for the last edit.
 A success leads to its after state, a failure to its before state, and an uncertain edit to either, which resolves it as applied or not applied.
 The apply preview reports which way each uncertain edit resolved.
@@ -347,7 +349,7 @@ For each node, the apply preview reports privately:
   Anything that cannot be established is `unknown`, and VLAN zone apply is then refused.
   An unknown bridge never refuses a zone edit, only the apply.
   A zone with `nodes` is generated only on those nodes (`Zones.pm:143`), so its bridge is checked only there.
-  The list is split as pve-common `split_list` splits every node list, on commas, semicolons and whitespace.
+  The list is split as pve-common `split_list` splits every node list: on NUL when it holds one, otherwise on commas, semicolons and whitespace.
   A missing bridge does not fail the reload: the zone plugin dies, the error is only warned and that VNet is skipped on the node (`Zones.pm:151-168`, `Zones/Plugin.pm:376-380`), so a known missing bridge refuses the apply too.
   The VLAN plugin decides with the running kernel bridges in `/sys/class/net`, not the interfaces file that the observation reads (`Zones/VlanPlugin.pm:69-73`), so the dry-run diff, computed on the node, is the authority for what each node gets.
   A bridge that carries the node address is allowed, because the plugin adds VLAN interfaces on the bridge or its ports, and the preview names it as a management risk.
@@ -460,7 +462,7 @@ When no lock is held, `lock_sdn_config` accepts any token, so a successful relea
 | Subnet create, update or delete | Uncertain, and IPAM may already differ, because each IPAM change happens before the configuration write (`API/Subnets.pm:236-239`, `304-307`, `366-370`). |
 | Rollback | Uncertain, because the rollback writes seven files in turn and may stop part way. The caller reads the pending views again and never repeats the rollback automatically. The lock is still held either way. |
 | Apply | Uncertain, whether or not a UPID arrived. The commit may have happened while node reloads are unknown. The caller checks the pending views, the apply task and each node's reload task and dry-run. The lock is still held either way. A UPID kept with the uncertain record proves the commit. |
-| Apply task | A UPID proves the commit, not any reload. `task wait` or `journal reconcile` with the journal ID follows the task, then reads every `srvreload` task of the same user on every node since the apply started, up to 200 rows, so the default page of 50 cannot drop one, and a full page leaves the node unreadable. A node with any failed one has failed, a node with any running one is running, and a node whose tasks all ended OK has reloaded. `task wait` keeps reading, up to its limit, while a reload runs. All nodes reloaded is a success, some still running is running, and anything else is a partly applied, uncertain result that names each node. Each node lists its tasks from the start time of the apply task, so a node whose clock is behind can hide its reload. The status and the node observation are saved once, after the reloads are known. A failed apply task is uncertain too, because it failed after the commit, and an apply whose check after the commit failed stays uncertain whatever the task and the reloads show. |
+| Apply task | A UPID proves the commit, not any reload. `task wait` or `journal reconcile` with the journal ID follows the task, then reads every `srvreload` task of the same user on every node since the apply started, up to 200 rows, so the default page of 50 cannot drop one, and a full page leaves the node unreadable. A node with any failed one has failed, a node with any running one is running, and a node whose tasks all ended OK has reloaded. `task wait` keeps reading, up to its limit, while a reload runs. All nodes reloaded is a success, some still running is running, and anything else is a partly applied, uncertain result that names each node. Each node lists its tasks from the start time of the apply task, so a node whose clock is behind can hide its reload. The status and the node observation are saved once, after the reloads are known. A failed apply task is uncertain too, because it failed after the commit. A record that is uncertain, for any reason and as stored when the result is saved, stays uncertain whatever the task and the reloads show, and the command reports that stored status. |
 
 ## Offline verification
 

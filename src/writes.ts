@@ -210,7 +210,6 @@ export async function writeOperation(credentials: Credentials, initial: Contract
         if (outcome.upid) { current.upid = outcome.upid; current.node ??= outcome.upid.split(':')[1]! }
         if (outcome.session) current.session = outcome.session
         if (outcome.refusal) current.refusal = outcome.refusal
-        if (outcome.postWriteCheck) current.postWriteCheck = outcome.postWriteCheck
         mergeOutcomes(current.children, outcome.children)
       })
     }
@@ -255,7 +254,7 @@ export async function writeOperation(credentials: Credentials, initial: Contract
         error.next, error.exitCode, error.httpStatus)
     }
     // A UPID proves an SDN commit, so it is kept with the uncertain outcome of the failed check after it.
-    await saveOutcome({ status: 'uncertain', ...(upid && sdnWrite ? { upid, postWriteCheck: 'failed' as const } : {}) })
+    await saveOutcome({ status: 'uncertain', ...(upid && sdnWrite ? { upid } : {}) })
     const reported = foreign ? httpFailure(error.httpStatus!, 'Request').message : error instanceof Failure ? error.message : ''
     throw new Failure(error instanceof Failure && error.code === 'DELIVERY_UNCERTAIN' ? 'DELIVERY_UNCERTAIN' : 'WRITE_UNCERTAIN',
       `Write or private delivery outcome is uncertain; journal ${id}.${error instanceof Failure ? ` ${error.code}: ${credentials.results.redact(reported)}` : ''}${uncertainNote(call.contract)}`,
@@ -315,7 +314,7 @@ function childRecords(call: Invocation, journal: Journal): NonNullable<JournalRe
   })
 }
 
-interface Outcome { status: JournalRecord['status'], upid?: string, session?: string, refusal?: string, postWriteCheck?: 'failed', children?: ChildOutcome[] }
+interface Outcome { status: JournalRecord['status'], upid?: string, session?: string, refusal?: string, children?: ChildOutcome[] }
 type ChildOutcome = Omit<Outcome, 'status'> & { status: Outcome['status'] | 'not-sent' }
 
 function notSent(call: Invocation): ChildOutcome {

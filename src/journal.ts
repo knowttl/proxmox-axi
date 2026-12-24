@@ -30,8 +30,6 @@ export interface JournalRecord {
   sdnEdit?: SdnEditRecord
   // The cluster nodes an SDN apply reloads, which following its task checks one by one.
   nodes?: string[]
-  // Set when the check after an SDN write that returned a UPID failed, so no task result can settle the record.
-  postWriteCheck?: 'failed'
   created: number
   updated: number
   upid?: string
@@ -166,7 +164,9 @@ export class Journal {
     const owner = Buffer.from(JSON.stringify({ pid: process.pid, start: await processStart(process.pid), nonce: randomUUID() })).toString('base64url')
     await mkdir(candidate, { mode: 0o700 })
     let notify = () => {}, expired = false, watchError: Error | undefined
-    const watcher = watch(this.directory, (_event, name) => { if (name === basename(path)) notify() })
+    let watcher: ReturnType<typeof watch>
+    try { watcher = watch(this.directory, (_event, name) => { if (name === basename(path)) notify() }) }
+    catch (error) { await rm(candidate, { recursive: true, force: true }); throw error }
     watcher.on('error', error => { watchError = error; notify() })
     const deadline = setTimeout(() => { expired = true; notify() }, wait)
     const check = poll ? setInterval(() => notify(), poll) : undefined

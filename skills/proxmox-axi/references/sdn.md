@@ -163,16 +163,17 @@ Any unknown answer refuses, and no flag, setting or batch skips a gate.
 The private plan comes as one frame per part: the session, each pending view and each node, with its dry-run diff and network answers.
 The public preview gives only counts per pending kind and per node, the visibility limits and, by node, any VLAN zone bridge that carries the node address.
 The result is `accepted` with a UPID, which proves the commit but not any reload.
-Follow it with `proxmox-axi task wait --api-node <node> --api-upid <UPID> --journal <id>`, which then reads every reload task of the same user on each node since the apply task started.
+Follow it with `proxmox-axi task wait --api-node <node> --api-upid <UPID> --journal <id>`, which then reads every reload task of the same user on each node since the apply task started, up to 200 rows per node.
+A node whose page is full is unreadable, because a row may have been dropped.
 A node with any failed reload task has failed, a node with any reload still running is running, and a node whose reload tasks all ended OK has reloaded.
 The wait keeps reading, up to its limit, while a reload is still running.
 All nodes reloaded is a success, some still running is running, and anything else is a partly applied, uncertain result that names each node.
 Each node lists its reload tasks from the start time of the apply task, so a node whose clock is behind can hide its reload.
-An apply whose check after the commit failed stays uncertain whatever the task and the reloads show.
+An uncertain apply record stays uncertain whatever the task and the reloads show, and a later wait or reconcile only updates its node observation.
 A finished reload shows that the reload ran, so also read each node's dry-run privately, where no diff means its generated SDN files match.
 `SDN_LOCK_NOT_HELD`, `SDN_LOCK_TOKEN_REJECTED`, and a 400, a 401 or a 403 that is Proxmox's own JSON answer change nothing.
 A lost answer, any other answer with such a status, any other provider error, a visible pending change afterwards and a failed apply task are uncertain, the commit may have happened, and the lock is still held.
-Apply then stays refused in this session until a rollback succeeds or the lock is released and taken again.
+Apply then stays refused in this session until a rollback succeeds or the lock is released and taken again, also when the uncertain apply returned a UPID.
 The tool cannot know whether a subnet restored by an earlier rollback lacks its IPAM entry, so no preview warns about it.
 
 Two confirmations of one lock session, from two shells that share the journal, check the session one at a time until the first one's intent is saved, so the second sees it and is refused.

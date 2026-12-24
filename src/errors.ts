@@ -73,7 +73,12 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     if (!body || typeof body !== 'object' || Array.isArray(body)) return failure
     const json = /^application\/json(?:\s*;|$)/i.test(response.headers['content-type'] ?? '')
-    if (json && Object.keys(body).every(key => ['data', 'message', 'errors', 'success', 'status'].includes(key))) failure.vendorAnswer = true
+    // Proxmox answers a failed login with an empty object, and every other error with typed fields.
+    const fields = body as Record<string, unknown>, keys = Object.keys(fields)
+    if (json && keys.every(key => ['data', 'message', 'errors', 'success', 'status'].includes(key)) && (keys.length || response.statusCode === 401) &&
+      (fields.message === undefined || typeof fields.message === 'string') && (fields.status === undefined || Number.isInteger(fields.status)) &&
+      (fields.success === undefined || [0, 1, true, false].includes(fields.success as number | boolean)) &&
+      (fields.errors === undefined || (!!fields.errors && typeof fields.errors === 'object' && !Array.isArray(fields.errors)))) failure.vendorAnswer = true
     results.registerMinted(body)
     const { message: bodyMessage, errors } = body as { message?: unknown, errors?: unknown }
     if (response.statusCode === 400 && errors && typeof errors === 'object' && !Array.isArray(errors) &&

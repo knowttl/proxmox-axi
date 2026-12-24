@@ -34,7 +34,7 @@ const kinds = { zones: 'zone', vnets: 'vnet', subnets: 'subnet', controllers: 'c
 type Kind = keyof typeof kinds
 type Reload = 'OK' | 'failed' | 'running' | 'missing' | 'other-user' | 'denied'
 // Answers to the apply that are not Proxmox's own JSON error: a proxy page, plain text, an empty body, and JSON with keys Proxmox never sends.
-type ForeignAnswer = 'proxy-403' | 'text-401' | 'empty-400' | 'extra-403' | 'extra-refusal'
+type ForeignAnswer = 'proxy-403' | 'text-401' | 'empty-400' | 'extra-403' | 'extra-refusal' | 'empty-object-403' | 'typed-403'
 interface Node { name: string, ip: string, online: number, dryRun?: { status: number, body: Row }, staged?: string, networkDenied?: boolean, rows?: Row[] }
 
 test('SDN apply commits only explained pending changes after every node gate and keeps the lock', async t => {
@@ -46,9 +46,9 @@ test('SDN apply commits only explained pending changes after every node gate and
   const fake = { held: undefined as string | undefined, running: store(), config: store(), hidden: new Set<string>(), nodes: [] as Node[],
     cluster: { nodes: undefined as number | undefined, quorate: 1 }, statusDenied: false, task: 'OK',
     reloads: {} as Record<string, Reload | Reload[]>, reverseStatus: false,
-    apply: 'normal' as 'normal' | 'lost' | 'error' | 'forbidden' | ForeignAnswer | 'stays', edit: 'normal' as 'normal' | 'lost' | 'lost-before' | 'stale' }
+    apply: 'normal' as 'normal' | 'lost' | 'error' | 'forbidden' | ForeignAnswer | 'stays' | 'verify-500', edit: 'normal' as 'normal' | 'lost' | 'lost-before' | 'stale' }
   // Controls that hold or slow an answer, outside the fake state that each case restores.
-  const hooks = { slowZones: 0, holdStatus: undefined as undefined | (() => void), holdReloads: undefined as undefined | Promise<void>, settleReloads: {} as Record<string, number> }
+  const hooks = { failPending: false, slowZones: 0, holdStatus: undefined as undefined | (() => void), holdReloads: undefined as undefined | Promise<void>, settleReloads: {} as Record<string, number> }
   const minted: string[] = []
   const requests: { method: string, path: string, body: string }[] = []
   const digest = (map: Map<string, Row>) => createHash('sha1').update(JSON.stringify([...map.entries()].sort())).digest('hex')
@@ -96,6 +96,8 @@ test('SDN apply commits only explained pending changes after every node gate and
         if (fake.apply === 'text-401') return response.writeHead(401, { 'Content-Type': 'text/plain' }).end('authentication failure')
         if (fake.apply === 'empty-400') return response.writeHead(400, { 'Content-Type': 'application/json' }).end()
         if (fake.apply === 'extra-403') return send(403, { data: null, message: 'Permission check failed (/, SDN.Allocate)', proxy: 'edge' })
+        if (fake.apply === 'empty-object-403') return send(403, {})
+        if (fake.apply === 'typed-403') return send(403, { data: null, message: 403 })
         if (fake.apply === 'extra-refusal') return response.writeHead(500, tokenRefusal.split('\n')[0], { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: null, message: tokenRefusal, proxy: 'edge' }))
         if (fake.held && form.get('lock-token') !== fake.held) return refuse(tokenRefusal)
         // API/SDN.pm reload commits every staged file before it starts the reload task.
@@ -105,6 +107,8 @@ test('SDN apply commits only explained pending changes after every node gate and
         }
         if (form.get('release-lock') !== '0') fake.held = undefined
         if (fake.apply === 'lost') return response.destroy()
+        // The commit succeeds, and the next read of the pending zones fails.
+        if (fake.apply === 'verify-500') hooks.failPending = true
         if (fake.apply === 'error') return refuse('could not commit SDN config: something else went wrong\n')
         return send(200, { data: upid })
       }
@@ -189,6 +193,10 @@ test('SDN apply commits only explained pending changes after every node gate and
       if (vnetSubnets) return send(200, { data: (pending ? pendingView('subnets') : staged('subnets')).filter(row => row.vnet === vnetSubnets[1]) })
       const view = ({ [zones]: 'zones', [vnets]: 'vnets', '/cluster/sdn/controllers': 'controllers', '/cluster/sdn/fabrics/fabric': 'fabrics',
         '/cluster/sdn/prefix-lists': 'prefix-lists', '/cluster/sdn/route-maps/entries': 'route-maps' } as Record<string, Kind>)[route]
+      if (view === 'zones' && pending && hooks.failPending) {
+        hooks.failPending = false
+        return send(500, { data: null, message: 'cfs lock timeout\n' })
+      }
       if (view === 'zones' && pending && hooks.slowZones) return void setTimeout(() => send(200, { data: pendingView(view) }), hooks.slowZones)
       if (view) return send(200, { data: pending ? pendingView(view) : staged(view) })
       if (route === '/cluster/sdn/fabrics/all') return send(200, { data: { fabrics: pendingView('fabrics'), nodes: [] } })
@@ -556,9 +564,16 @@ test('SDN apply commits only explained pending changes after every node gate and
       const record = await show(preview.value.id)
       assert.equal(record.status, status, label)
       assert.deepEqual(record.observation.nodes, task.value.nodes, label)
-      // Reconciling follows the nodes again.
+      // Reconciling follows the nodes again, but an uncertain record stays uncertain.
       fake.reloads = {}
-      assert.equal((await run(['journal', 'reconcile', preview.value.id], false)).value.journal.status, 'success', label)
+      const reconciled = (await run(['journal', 'reconcile', preview.value.id], false)).value.journal
+      assert.equal(reconciled.status, status === 'uncertain' ? 'uncertain' : 'success', label)
+      assert.deepEqual(reconciled.observation.nodes, ['node-a', 'node-b', 'node-c'].map(node => ({ node, reload: 'reloaded' })), label)
+      if (status === 'uncertain') {
+        const again = await run(['task', 'wait', '--api-node', 'node-a', '--api-upid', upid, '--journal', preview.value.id], false)
+        assert.deepEqual([again.value.status, again.code], ['uncertain', 1], label)
+        assert.ok(String(again.value.note).startsWith('The journal record is uncertain, so no task or reload result settles it.'), String(again.value.note))
+      }
     }
   })
 
@@ -623,7 +638,7 @@ test('SDN apply commits only explained pending changes after every node gate and
   })
 
   await t.test('an apply answer that is not Proxmox JSON is uncertain, gives no hint from its body and keeps apply refused', async () => {
-    for (const mode of ['proxy-403', 'text-401', 'empty-400', 'extra-403', 'extra-refusal'] as const) {
+    for (const mode of ['proxy-403', 'text-401', 'empty-400', 'extra-403', 'extra-refusal', 'empty-object-403', 'typed-403'] as const) {
       const ref = await edited()
       const preview = await command('set', apply, ref, ['--preview'])
       assert.equal(preview.code, 0, `${mode}: ${JSON.stringify(preview.value)}`)
@@ -738,6 +753,38 @@ test('SDN apply commits only explained pending changes after every node gate and
     assert.deepEqual(task.value.nodes, ['node-a', 'node-b', 'node-c'].map(node => ({ node, reload: 'reloaded' })))
     assert.equal((await show(preview.value.id)).status, 'uncertain')
     assert.equal((await run(['journal', 'reconcile', preview.value.id], false)).value.journal.status, 'uncertain')
+  })
+
+  await t.test('an uncertain apply refuses later applies in the session until a rollback succeeds or a new lock is taken', async () => {
+    const wait = (journalId: string) => ['task', 'wait', '--api-node', 'node-a', '--api-upid', upid, '--journal', journalId]
+    const opened = async (ref: Row, label: string) => {
+      const preview = await command('set', apply, ref, ['--preview'])
+      assert.equal(preview.code, 0, `${label}: ${JSON.stringify(preview.value)}`)
+    }
+    // The check after the commit fails although a UPID arrived.
+    let ref = await edited()
+    let preview = await command('set', apply, ref, ['--preview'])
+    fake.apply = 'verify-500'
+    const lost = await command('set', apply, ref, ['--confirm', preview.value.confirmation])
+    fake.apply = 'normal'
+    assert.equal(errorCode(lost), 'WRITE_UNCERTAIN', JSON.stringify(lost.value))
+    assert.equal((await show(preview.value.id)).upid, upid)
+    await refusedAtPreview(ref, 'SDN_SESSION_UNCERTAIN', 'a failed check after the commit')
+    assert.equal((await confirmed('create', rollback, ref)).result.value.status, 'success')
+    await opened(ref, 'after a rollback')
+
+    // A partly applied result and a failed apply task, each opened again by a new lock.
+    for (const [label, change] of [['partly applied', () => { fake.reloads = { 'node-b': 'failed' } }], ['a failed apply task', () => { fake.task = 'command failed' }]] as const) {
+      ref = await edited();
+      ({ preview } = await confirmed('set', apply, ref))
+      change()
+      assert.equal((await run(wait(preview.value.id), false)).value.status, 'uncertain', label)
+      fake.reloads = {}
+      fake.task = 'OK'
+      await refusedAtPreview(ref, 'SDN_SESSION_UNCERTAIN', label)
+      assert.equal((await confirmed('delete', lock, ref)).result.value.status, 'success')
+      await opened(await takeLock(), `${label} with a new lock`)
+    }
   })
 
   await t.test('no lock token, diff, address, bridge or provider text appears outside the private channel', async () => {
