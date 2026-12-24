@@ -1310,6 +1310,25 @@
       }
     },
     {
+      "command": "create /cluster/sdn/rollback",
+      "operationId": "OP-POST-8addac882e",
+      "method": "POST",
+      "path": "/cluster/sdn/rollback",
+      "sensitiveInputs": [
+        "lock-token"
+      ],
+      "privateResult": true,
+      "effect": "write",
+      "flags": {
+        "help": "boolean",
+        "format": "value",
+        "preview": "boolean",
+        "confirm": "value",
+        "session": "value",
+        "api-release-lock": "value"
+      }
+    },
+    {
       "command": "create /cluster/sdn/vnets",
       "operationId": "OP-POST-20aa5522d1",
       "method": "POST",

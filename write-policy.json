@@ -24047,8 +24047,81 @@
       "method": "POST",
       "path": "/cluster/sdn/rollback",
       "release": "published-current",
-      "admitted": false,
-      "contract": "dist/contracts.json#/contracts/876"
+      "admitted": true,
+      "contract": "dist/contracts.json#/contracts/876",
+      "policy": {
+        "effect": "write",
+        "transport": "json",
+        "secrets": "private-result",
+        "releases": [
+          "published-current"
+        ],
+        "stateBinding": {
+          "kind": "sdn",
+          "lockToken": "require",
+          "lockError": "could not rollback SDN configuration",
+          "pendingViews": "discard",
+          "uncertain": "The SDN lock is still held either way, and a rollback that stopped part way may have restored only some configuration files."
+        },
+        "allowedInputs": [
+          "lock-token",
+          "release-lock"
+        ],
+        "requiredInputs": [
+          "lock-token"
+        ],
+        "sensitiveInputs": [
+          "lock-token"
+        ],
+        "fixedInputs": {
+          "release-lock": false
+        },
+        "confirmationWarnings": [
+          {
+            "message": "SDN ROLLBACK: discards ALL pending SDN changes in the cluster, of every user and session, not only this one, including changes this account cannot see. Proxmox rewrites the zone, VNet, subnet, controller, fabric, route-map and prefix-list configuration from the running configuration."
+          },
+          {
+            "message": "IPAM IS NOT ROLLED BACK: subnet edits changed IPAM at once, and the rollback does not undo that. Afterwards IPAM entries can differ from the restored subnets and gateways, and a later subnet delete can fail because the subnet does not exist in IPAM. IPAM and DNS configuration are not part of the rollback."
+          },
+          {
+            "message": "LOCK STAYS HELD: release-lock is fixed to false, so the lock is still held after the rollback, and its release is a separate confirmed operation."
+          }
+        ],
+        "reason": "Confirmed SDN rollback under the held SDN lock, with the token as a SecretRef and release-lock fixed to false. The preview binds every pending view, and success needs no visible pending change afterwards.",
+        "reconciliation": {
+          "kind": "none",
+          "reason": "A lost or failed rollback is uncertain and may have restored only some files. The lock is still held. Read the pending views privately and never retry automatically."
+        },
+        "privileges": {
+          "check": [
+            "perm",
+            "/sdn",
+            [
+              "SDN.Allocate"
+            ]
+          ]
+        },
+        "response": {
+          "type": "null"
+        },
+        "source": "Pinned pve-network API2/Network/SDN.pm rollback with lock_sdn_config, and Network/SDN.pm pending_config."
+      },
+      "inputs": [
+        {
+          "name": "lock-token",
+          "admitted": true,
+          "sensitive": true
+        },
+        {
+          "name": "release-lock",
+          "admitted": true,
+          "sensitive": false
+        }
+      ],
+      "results": {
+        "type": "null",
+        "handling": "versioned inherited private pipe; public metadata only"
+      }
     },
     {
       "id": "OP-GET-2fe504b6c7",
@@ -24694,13 +24767,13 @@
             "createId": {
               "parentField": "zone"
             },
-            "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.",
             "refusals": [
               "subnet-exists",
               "subnet-on-vlanaware",
               "gateway-outside-subnet"
             ]
-          }
+          },
+          "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change."
         },
         "allowedInputs": [
           "vnet",
@@ -24887,9 +24960,9 @@
             "createId": {
               "parentField": "zone"
             },
-            "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.",
             "refusals": []
-          }
+          },
+          "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change."
         },
         "allowedInputs": [
           "vnet",
@@ -25048,13 +25121,13 @@
             "createId": {
               "parentField": "zone"
             },
-            "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change.",
             "refusals": [
               "modified-configuration",
               "subnet-on-vlanaware",
               "gateway-outside-subnet"
             ]
-          }
+          },
+          "uncertain": "IPAM changes are immediate and are not undone with the staged configuration, so IPAM may already differ even if the staged subnet did not change."
         },
         "allowedInputs": [
           "vnet",

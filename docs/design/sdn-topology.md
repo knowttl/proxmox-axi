@@ -1,7 +1,8 @@
 # Design: SDN zone, VNet and subnet changes and SDN apply
 
 Status: approved by the owner for phased implementation, for [issue 74](https://github.com/knowttl/proxmox-axi/issues/74), with the recommended option of D1 to D8 and the owner's access decision D9.
-Every SDN write, rollback, lock and apply stays refused, including through batches, until the phase that admits it lands.
+The pending view reads, the lock and its release, zone, VNet and subnet edits and rollback are admitted through phase B5.
+Apply and every other SDN write stay refused, including through batches, until a phase admits them.
 
 ## Sources
 
@@ -67,6 +68,30 @@ Creates and deletes have no digest, so the lock is their only guard.
 The tool fixes `release-lock` to false for both through `fixedInputs`, so release is always the separate confirmed operation of D7.
 The result of a rollback or apply states that the lock is still held and names the release command, a preview and confirmation of `delete /cluster/sdn/lock` with the token SecretRef.
 
+### Rollback handler
+
+Read in `API/SDN.pm` and `SDN.pm` at `1dd2e3c`:
+
+- Proxmox checks `SDN.Allocate` on `/sdn` before the handler runs, so a 403 changes nothing.
+- Inside the lock the only refusal is `invalid lock token provided!`, raised before the rollback code runs (`SDN.pm:292-311`).
+  When no lock exists, any token is accepted, so the tool requires a lock this journal took and has not released, as for edits.
+- The rollback has no check of its own that anything is pending.
+  It reads the running configuration once and writes the zone, VNet, subnet and controller files, then the fabric, route-map and prefix-list files, one after another (`API/SDN.pm:249-272`).
+  The last three are parsed from the running configuration before they are written, so a parse or write failure after the first file leaves some files restored and others not.
+  Every error after the token check is therefore uncertain.
+- IPAM and DNS configuration and the `pve` IPAM state are not touched, so IPAM entries made or removed by subnet edits stay as they are.
+  A restored subnet can then lack its IPAM entry, and a later delete of it fails because the subnet does not exist in IPAM.
+- With `release-lock` true and a token, the lock is deleted in the same locked step (`API/SDN.pm:274`), which the tool never sends.
+
+The preview reads the nine pending views with the code that the lock uses, binds them, and delivers privately every visible pending entry by view and the visible subnets with a pending change.
+Its public warnings give only counts per kind.
+When nothing visible is pending, the preview says that hidden pending changes may still be discarded, and the rollback is still allowed.
+Every preview warns that the rollback discards all pending changes of every user and that IPAM is not rolled back.
+After the write the tool reads the pending views again, and the result is a success only when no visible entry has a `state` or `pending` values.
+An applied object that did not change is still listed, without either, and does not count.
+A visible pending change afterwards is uncertain.
+The result says that the lock is still held and names the release command, and that the listed subnets may differ from IPAM.
+
 ### Inputs in scope
 
 | Object | Allowed inputs | Refused inputs |
@@ -117,7 +142,9 @@ Read in `API/Subnets.pm`, `SubnetPlugin.pm`, `Subnets.pm`, `Ipams.pm` and `Ipams
   It derives the create ID the same way from the staged zone of the VNet, and checks that exact ID before and after the write, so equal or overlapping networks are never confused.
 - A create is refused only by an ID in the staged file (`API/Subnets.pm:230-232`).
   A create may therefore reuse the ID of a subnet whose deletion is pending, even one that belonged to another VNet.
-  The pending view lists an entry that is staged under its staged VNet (`SDN.pm:174-175`), so the pending view of the sent VNet does not show the deleted entry.
+  A deleted entry is listed under the VNet it belonged to in the running configuration (`SDN.pm:146-164`).
+  When that is another VNet, the pending view of the sent VNet does not show it.
+  A pending delete of a subnet of the sent VNet itself is still listed there with state `deleted`.
   The subnet then moves to the sent VNet at the next apply, and the create preview warns about it.
   The post-write check reads the staged subnets of the sent VNet and compares the exact ID, its VNet and every field the plan sets, so a subnet that ends up in another VNet is never reported as a success.
 - An update merges the named fields into the staged subnet and removes only the `delete` keys (`API/Subnets.pm:295-302`).
@@ -353,7 +380,7 @@ The tool matches only this exact shape with the prefix of the operation it sent,
 | --- | --- | --- |
 | Lock, invalid token | `SDN_LOCK_HELD` | Another session holds the lock and nothing changed. Wait for its holder or find out who it is. |
 | Lock, pending changes | `SDN_PENDING` | Changes are pending, possibly hidden from this account, and nothing changed. |
-| Release or later edit, invalid token | `SDN_LOCK_TOKEN_REJECTED` | The token does not hold the lock and nothing changed. |
+| Release, rollback or later edit, invalid token | `SDN_LOCK_TOKEN_REJECTED` | The token does not hold the lock and nothing changed. |
 | Zone, VNet or subnet update, `detected modified configuration` (pve-common `Tools.pm:868-874`) | `SDN_CONFIGURATION_CHANGED` | The staged file changed after the preview and nothing changed. |
 | Zone create, `sdn zone object ID '<id>' already defined` for the sent ID | `SDN_OBJECT_EXISTS` | The ID is taken, possibly by a zone this account cannot see, and nothing changed. |
 | Zone delete, `zone <id> is used by vnet <vnet>` for the sent ID (`Zones/Plugin.pm:143-152`) | `SDN_OBJECT_IN_USE` | A VNet, possibly hidden, uses the zone and nothing changed. |
@@ -381,7 +408,7 @@ When no lock is held, `lock_sdn_config` accepts any token, so a successful relea
 | Lock | Uncertain. First check with every other possible lock holder, because a forced release would break their session. If no other holder has it, a lock may be held with a token nobody has. The tool cannot clear it, because it refuses forced release. The operator must, outside the tool, send `DELETE /cluster/sdn/lock` with `force=1`, which needs `SDN.Allocate` on `/sdn`. Afterwards they review every pending view, because the lock no longer protects anything. A new lock taken with `allow-pending` off then proves that nothing is pending in the cluster, hidden entries included. |
 | Edit | Uncertain. The caller still holds the token and reads the pending views again. Apply refuses until those views explain the edit. |
 | Subnet create, update or delete | Uncertain, and IPAM may already differ, because each IPAM change happens before the configuration write (`API/Subnets.pm:236-239`, `304-307`, `366-370`). |
-| Rollback | Uncertain. The caller reads the pending views again. The lock is still held either way. |
+| Rollback | Uncertain, because the rollback writes seven files in turn and may stop part way. The caller reads the pending views again and never repeats the rollback automatically. The lock is still held either way. |
 | Apply | Uncertain, whether or not a UPID arrived. The commit may have happened while node reloads are unknown. The caller checks the running configuration and the per-node SDN status reads. The lock is still held either way. |
 
 ## Offline verification

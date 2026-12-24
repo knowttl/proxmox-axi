@@ -16,7 +16,7 @@ const id = (method: string, path: string) => `OP-${method}-${createHash('sha256'
 const lock = '/cluster/sdn/lock', zones = '/cluster/sdn/zones', zone = '/cluster/sdn/zones/{zone}', batch = '/nodes/{node}/execute'
 const vnets = '/cluster/sdn/vnets', vnet = '/cluster/sdn/vnets/{vnet}', subnets = '/cluster/sdn/vnets/{vnet}/subnets', subnet = '/cluster/sdn/vnets/{vnet}/subnets/{subnet}'
 const grants = [id('POST', lock), id('DELETE', lock), id('POST', zones), id('PUT', zone), id('DELETE', zone), id('POST', vnets), id('PUT', vnet), id('DELETE', vnet),
-  id('POST', subnets), id('PUT', subnet), id('DELETE', subnet), id('POST', batch)]
+  id('POST', subnets), id('PUT', subnet), id('DELETE', subnet), id('POST', '/cluster/sdn/rollback'), id('POST', batch)]
 // pve-network 1dd2e3c: lock_sdn_config dies with this text, prefixed by the handler's own message, before the edit runs.
 const tokenRefusal = (verb: string) => `${verb} sdn zone object failed: invalid lock token provided! at /usr/share/perl5/PVE/Network/SDN.pm line 305.\n`
 const staged = 'STAGED SDN EDIT: the change stays pending until an apply, but it is not inert. A reboot of any node commits all pending SDN configuration without the lock.'
@@ -433,13 +433,13 @@ test('SDN zone create, update and delete under the held lock', async t => {
       'DELETE /cluster/sdn/vnets/{vnet}': { vnet: 'vneta', ...ref }, 'GET /cluster/sdn/vnets/{vnet}/subnets': { vnet: 'vneta' }, 'GET /cluster/sdn/dry-run': { node: 'node-a' },
       'POST /cluster/sdn/vnets/{vnet}/subnets': { vnet: 'vneta', subnet: '198.51.100.0/24', ...ref },
       'PUT /cluster/sdn/vnets/{vnet}/subnets/{subnet}': { vnet: 'vneta', subnet: 'zonea-198.51.100.0-24', gateway: '198.51.100.1', ...ref },
-      'DELETE /cluster/sdn/vnets/{vnet}/subnets/{subnet}': { vnet: 'vneta', subnet: 'zonea-198.51.100.0-24', ...ref },
+      'DELETE /cluster/sdn/vnets/{vnet}/subnets/{subnet}': { vnet: 'vneta', subnet: 'zonea-198.51.100.0-24', ...ref }, 'POST /cluster/sdn/rollback': ref,
     }
     const { operations } = JSON.parse(await readFile(new URL('../../inventory.json', import.meta.url), 'utf8')) as {
       operations: { method: string, path: string, variants: { release: string, callable: boolean }[] }[] }
     const admitted = operations.filter(row => row.path.startsWith('/cluster/sdn') && !row.path.includes('/firewall') &&
       row.variants.some(variant => variant.release === 'published-current' && variant.callable))
-    assert.equal(admitted.length, 21)
+    assert.equal(admitted.length, 22)
     fake.version = '8.2.7'
     for (const { method, path } of admitted) {
       const verb = ({ GET: 'get', POST: 'create', PUT: 'set', DELETE: 'delete' } as Record<string, string>)[method]!

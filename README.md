@@ -253,7 +253,8 @@ The SDN global lock is taken with `create /cluster/sdn/lock` and released with `
 The lock is taken with `allow-pending` fixed to false, and its token is delivered only on the private result pipe and given back as a `lock-token` SecretRef.
 Forced release is refused.
 Zones of type `simple` and `vlan`, VNets in those zones, and subnets of those VNets in zones with no IPAM or the `pve` IPAM, are created, updated and deleted under that lock, each with a private preview and an exact confirmation, as the [installed SDN guide](skills/proxmox-axi/references/sdn.md) describes.
-Rollback and apply remain refused, including through batches, until their [issue 74](https://github.com/knowttl/proxmox-axi/issues/74) phases land.
+An explicit rollback under the held lock discards all pending SDN changes of every user, keeps the lock held, and does not restore IPAM.
+Apply remains refused, including through batches, until its [issue 74](https://github.com/knowttl/proxmox-axi/issues/74) phase lands.
 
 ### Guest power control
 
