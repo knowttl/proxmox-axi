@@ -177,6 +177,8 @@ const outputs = {
       const operation = variants[0]!
       return { id: operations.find(item => routeKey(item) === key)?.id ?? `OP-${operation.method}-${createHash('sha256').update(key).digest('hex').slice(0, 10)}`,
         method: operation.method, path: operation.path, command: operation.command,
+        // A write is anything that changes Proxmox, and an operation no review has classified counts as one.
+        access: variants.every(variant => variant.policy.effect === 'read') ? 'read' : 'write',
         variants: variants.map(variant => ({ release: variant.release, callable: variant.callable, policy: variant.policy,
           contract: `dist/contracts.json#/contracts/${contracts.indexOf(variant)}` })) }
     }) },

@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http'
-import type { PrivateResults } from './private-results.js'
+import { hostedRun } from './hosted.js'
+import { clip, type PrivateResults } from './private-results.js'
 
 export type LockRefusal = 'invalid-lock-token' | 'pending-changes' | 'modified-configuration' | 'zone-exists' | 'zone-in-use' | 'vnet-exists' |
   'vnet-has-subnets' | 'zone-change-has-subnets' | 'vlanaware-has-subnets' | 'tag-in-use' | 'tag-refused' | 'subnet-exists' | 'subnet-on-vlanaware' | 'gateway-outside-subnet'
@@ -11,6 +12,8 @@ export class Failure extends Error {
   lockRefusal?: { context: string, reason: LockRefusal, subject?: string }
   // Set only for a complete JSON answer in the Proxmox error shape, which a reverse proxy page is not.
   vendorAnswer?: true
+  // Set only before a request is handed to the network.
+  notSent?: true
 
   constructor(readonly code: string, message: string, readonly next: string, readonly exitCode = 1, readonly httpStatus?: number) {
     super(message)
@@ -57,6 +60,11 @@ function lockRefusal(status: number, message: unknown): Failure['lockRefusal'] {
   }
 }
 
+// Newer Proxmox releases end the reason with a newline, and a privilege such as VM.Config.Disk has three parts.
+// A hosted run keeps its earlier text, so it recognizes neither.
+const permissionReason = /^Permission check failed \(([^,\r\n]+), ((?:VM|Sys|Pool|Datastore|Permissions|SDN|User|Realm|Group|Mapping)(?:\.[A-Za-z]{1,48}){1,2})\)\n?$/
+const hostedReason = /^Permission check failed \(([^,\r\n]+), ((?:VM|Sys|Pool|Datastore|Permissions|SDN|User|Realm|Group|Mapping)\.[A-Za-z]{1,48})\)$/
+
 export async function responseFailure(response: IncomingMessage, operation: 'Request' | 'Transfer', results: PrivateResults): Promise<Failure> {
   const failure = httpFailure(response.statusCode ?? 0, operation)
   const chunks: Buffer[] = []
@@ -90,7 +98,7 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     }
     const hints: string[] = []
     if (typeof message === 'string') {
-      const permission = /^Permission check failed \(([^,\r\n]+), ((?:VM|Sys|Pool|Datastore|Permissions|SDN|User|Realm|Group|Mapping)\.[A-Za-z]{1,48})\)$/.exec(message)
+      const permission = (hostedRun() ? hostedReason : permissionReason).exec(message)
       if (permission) hints.push(`Permission check failed (${permission[1] === '/' ? '/' : '[REDACTED]'}, ${permission[2]})`)
     }
     if (errors && typeof errors === 'object' && !Array.isArray(errors)) {
@@ -101,7 +109,7 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
         }
       }
     }
-    const hint = results.redact(hints.join('; ')).slice(0, 1024)
+    const hint = clip(results.redact(hints.join('; ')), 1024)
     if (hint) failure.message += ` ${hint}`
   } catch { return failure }
   return failure

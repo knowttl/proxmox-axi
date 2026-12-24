@@ -47,13 +47,14 @@ export async function executeRead(credentials: Credentials, wirePath: string, en
 export async function executeRequest(credentials: Credentials, wirePath: string, options: {
   method: string, envelope?: boolean, body?: string, deadlineMs?: number, unauthenticated?: boolean, maxResponseBytes?: number
 }): Promise<unknown> {
-  if (!options.unauthenticated && credentials.auth === 'password') throw new Failure('AUTH_REQUIRED', 'A completed user session is required.', 'Use explicit authentication acquisition before provider operations.')
-  if (!wirePath.startsWith('/api2/json/') || wirePath.includes('#')) throw new Failure('INVALID_INPUT', 'Invalid API path.', 'Select a reviewed API operation.', 2)
+  const unsent = (failure: unknown) => { if (failure instanceof Failure) failure.notSent = true; return failure }
+  if (!options.unauthenticated && credentials.auth === 'password') throw unsent(new Failure('AUTH_REQUIRED', 'A completed user session is required.', 'Use explicit authentication acquisition before provider operations.'))
+  if (!wirePath.startsWith('/api2/json/') || wirePath.includes('#')) throw unsent(new Failure('INVALID_INPUT', 'Invalid API path.', 'Select a reviewed API operation.', 2))
   const started = performance.now()
-  const socket = await trustedSocket(credentials, options.deadlineMs ?? 5000)
+  const socket = await trustedSocket(credentials, options.deadlineMs ?? 5000).catch(error => { throw unsent(error) })
   if (performance.now() - started >= (options.deadlineMs ?? 5000)) {
     socket.destroy()
-    throw new Failure('TIMEOUT', 'Request exceeded its elapsed deadline.', 'Check the approved origin.')
+    throw unsent(new Failure('TIMEOUT', 'Request exceeded its elapsed deadline.', 'Check the approved origin.'))
   }
   const body = await new Promise<string>((resolve, reject) => {
     const fail = (error: Error) => reject(error instanceof Failure ? error :

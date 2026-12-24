@@ -51,8 +51,8 @@ function selected(credentials: Credentials, id: string): Session {
 export function useSession(credentials: Credentials, id: string): Credentials {
   const session = selected(credentials, id)
   if (session.state !== 'ready' || !session.csrf) throw denied()
-  credentials.results.register(session.ticket)
-  credentials.results.register(session.csrf)
+  credentials.results.registerOwn(session.ticket)
+  credentials.results.registerOwn(session.csrf)
   return { ...credentials, auth: 'ticket', token: session.ticket, csrf: session.csrf }
 }
 
@@ -79,7 +79,7 @@ export async function authOperation(credentials: Credentials, action: string, in
     if (session.kind !== 'openid') {
       if (input.openid !== undefined) throw denied()
       const response = await resolveSecret(input.response as SecretRef)
-      credentials.results.register(response)
+      credentials.results.registerOwn(response)
       if (response.startsWith('webauthn:') && input.webauthnOrigin !== credentials.origin) throw new Failure('AUTH_ORIGIN_MISMATCH', 'A PVE WebAuthn origin assertion is required.', 'Use a caller capable of the PVE ceremony.')
       values.set('password', response)
       values.set('tfa-challenge', session.ticket)

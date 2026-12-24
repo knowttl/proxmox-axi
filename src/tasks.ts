@@ -42,7 +42,7 @@ export async function taskOperation(credentials: Credentials, command: string, v
       throw error
     }
     validateResponse(data, contract.returns)
-    if (command === 'log') return { upid, data: credentials.results.sanitize((data as { n: number, t: string }[]).map(({ n, t }) => ({ n, t }))) }
+    if (command === 'log') return { upid, data: (data as { n: number, t: string }[]).map(({ n, t }) => ({ n, t: credentials.results.redact(t) })) }
     status = outcome(data, node, upid)
     // An SDN apply record is saved once, after its node reloads are known.
     if (record && journal && committed === undefined) {
@@ -77,7 +77,7 @@ export async function taskOperation(credentials: Credentials, command: string, v
   }
   if (status === 'failed' || status === 'uncertain') process.exitCode = 1
   const { status: processState, ...details } = data as Record<string, unknown>
-  return { upid, status, data: credentials.results.sanitize({ processState, ...details }), ...(command === 'wait' && status === 'running' ? { wait: 'deadline-reached' } : {}),
+  return { upid, status, data: { processState: credentials.results.sanitize(processState), ...credentials.results.sanitize(details) as Record<string, unknown> }, ...(command === 'wait' && status === 'running' ? { wait: 'deadline-reached' } : {}),
     ...(applied ? { nodes: applied.reloads, note: applied.note } : {}),
     help: status === 'running' ? [taskCommand('status')] : [] }
 }

@@ -671,9 +671,10 @@ async function verify(values: Selection, prepared: Awaited<ReturnType<typeof pre
       await save(bodyFile, JSON.parse('{"node":"pve-test","__proto__":{"ignored":true}}'))
       await runCase('body-file/unknown-field', ['get', '/nodes/{node}/tasks', '--body-file', bodyFile, '--format', 'json', '--catalogue', 'legacy-8.2.7'], env,
         { exitCode: 2, requests: 0, error: 'INVALID_INPUT' })
-      result.routeCoverage = await exerciseRoutes(env)
+      // A standalone run allows writes without a setting, so the route and read journeys pin read-only to keep every write refused before a request.
+      result.routeCoverage = await exerciseRoutes({ ...env, PROXMOX_AXI_READ_ONLY: 'true' })
     }
-    if (['S2.2', 'S2.3'].includes(values['--task']) || /^S[3456]\./.test(values['--task'])) await readJourney(env)
+    if (['S2.2', 'S2.3'].includes(values['--task']) || /^S[3456]\./.test(values['--task'])) await readJourney({ ...env, PROXMOX_AXI_READ_ONLY: 'true' })
     if (/^S[3456]\./.test(values['--task'])) {
       await exerciseWriteJourney({ scratch, out, executable, caFile, env, command, cases: result.cases, ledger, transcripts })
     }

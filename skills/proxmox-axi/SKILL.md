@@ -15,7 +15,8 @@ Run `proxmox-axi profile list` to discover configured names without reading secr
 Carry `--profile <name>` through every target-specific command and use `--config <absolute-path>` when a nondefault file is selected.
 File profile selection ignores competing environment-profile credentials.
 Use `proxmox-axi auth status --profile <name>` to inspect credential sources without secret values.
-Each profile can select an independent host or cluster, TLS trust and operation permissions.
+Each profile can select an independent host or cluster, TLS trust and an optional `writes.operations` list.
+Without a list every admitted write is allowed and Proxmox permissions decide, `PROXMOX_AXI_READ_ONLY=true` refuses every write, and a hosted run keeps the earlier defaults.
 
 ## Discover infrastructure
 
@@ -47,7 +48,7 @@ For guest power control, confirmed execution/onboarding, private guest-agent rea
 That reference ships inside this skill folder and includes private pipe setup, receiver bindings, input constraints and digest handling.
 
 Run `proxmox-axi inventory` or `proxmox-axi schema <method> '<template>'` offline before choosing an operation and its supported inputs.
-Discoverable routes may remain refused; never bypass admission or broaden permissions to work around a refusal.
+Discoverable routes may remain refused. Never bypass admission or broaden permissions to work around a refusal.
 For an authorized mutation, use the command shown by its schema with `--preview`, inspect the selected target and inputs, then repeat the exact request with `--confirm '<confirmation>'`.
 Changed targets, profiles, inputs or policy require a fresh preview.
 Supply sensitive inputs through supported env/file SecretRefs in a protected body file, never literal password or token arguments.
