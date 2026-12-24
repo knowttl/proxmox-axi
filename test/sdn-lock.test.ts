@@ -44,7 +44,7 @@ test('SDN lock and token release through the packaged CLI', async t => {
   await writeFile(caFile, await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url)), { mode: 0o600 })
   const fake = { version: '9.2.1', held: undefined as string | undefined, visiblePending: false as boolean | 'values-only', hiddenPending: false, mtu: 1500,
     mode: 'normal' as 'normal' | 'lost' | 'forbidden' | 'forbidden-read', oversized: false,
-    reply: undefined as { message: string, json: boolean | 'oversized' } | undefined }
+    reply: undefined as { message: string, json: boolean | 'oversized' | 'cut' } | undefined }
   const minted: string[] = []
   const requests: { method: string, path: string, body: string }[] = []
   const server = createServer({ key: await readFile(new URL('../../test/fixtures/localhost-key.pem', import.meta.url)), cert: await readFile(caFile) }, (request, response) => {
@@ -54,8 +54,9 @@ test('SDN lock and token release through the packaged CLI', async t => {
       const url = new URL(request.url!, 'https://fake.invalid'), route = url.pathname.replace('/api2/json', '')
       requests.push({ method: request.method!, path: `${url.pathname}${url.search}`, body })
       const send = (status: number, value: unknown) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
-      const refuse = (message: string, json: boolean | 'oversized' = true) => response.writeHead(500, message.split('\n')[0], { 'Content-Type': 'application/json' })
-        .end(json === 'oversized' ? JSON.stringify({ data: null, message, padding: 'x'.repeat(70_000) }) : json ? JSON.stringify({ data: null, message }) : 'not json')
+      const refuse = (message: string, json: boolean | 'oversized' | 'cut' = true) => response.writeHead(500, message.split('\n')[0], { 'Content-Type': 'application/json' })
+        .end(json === 'oversized' ? JSON.stringify({ data: null, message, padding: 'x'.repeat(70_000) }) : json === 'cut' ? JSON.stringify({ data: null, message }).slice(0, -2) :
+          json ? JSON.stringify({ data: null, message }) : 'not json')
       if (route === '/version' || route === '/nodes/node-a/version') return send(200, { data: { version: fake.version, release: 'synthetic', repoid: 'synthetic' } })
       if (route === lock) {
         if (fake.mode === 'forbidden') return send(403, {})
@@ -261,11 +262,6 @@ test('SDN lock and token release through the packaged CLI', async t => {
     assert.doesNotMatch(held.result.value.help.join(' '), /forc/i)
     assert.equal((await show(held.preview.value.id)).status, 'failed')
     assert.deepEqual(mutations(held.from).map(row => row.method), ['POST'])
-
-    // The status line alone carries the same refusal when the body is not JSON.
-    fake.reply = { message: tokenRefusal(acquire), json: false }
-    const statusLine = await confirmed('create', lock, {})
-    assert.equal(statusLine.result.value.error.code, 'SDN_LOCK_HELD')
   })
 
   await t.test('a release with no lock held succeeds and says what it cannot prove', async () => {
@@ -280,6 +276,11 @@ test('SDN lock and token release through the packaged CLI', async t => {
     for (const [verb, api, message, json = true] of [
       // A body over the read limit is never parsed, so its status line alone cannot prove a refusal.
       ['create', {}, tokenRefusal(acquire), 'oversized'],
+      // Only a complete JSON body with the message proves a refusal, never the status line alone.
+      ['create', {}, tokenRefusal(acquire), false],
+      ['create', {}, tokenRefusal(acquire), 'cut'],
+      ['delete', token, tokenRefusal(release), false],
+      ['delete', token, tokenRefusal(release), 'cut'],
       ['create', {}, tokenRefusal(acquire).replace('provided!', 'provided')],
       ['create', {}, tokenRefusal(acquire).replace('/PVE/Network/', '/PVE/API2/Network/')],
       ['create', {}, `cfs-lock 'domain-sdn' error: got lock request timeout\n`],

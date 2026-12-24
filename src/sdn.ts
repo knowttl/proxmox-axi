@@ -94,6 +94,18 @@ async function pendingViews(credentials: Credentials, release: string): Promise<
   return views
 }
 
+// Proxmox lists some collections, such as fabrics, in hash order, so a bound view compares its rows as a set.
+// The rows keep their own content and lists, because route-map and prefix-list entries have a meaning in their order.
+export function unordered(view: unknown): unknown {
+  if (Array.isArray(view)) return view.map(row => [canonicalJson(row), row] as const).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, row]) => row)
+  if (view && typeof view === 'object') return Object.fromEntries(Object.entries(view).map(([key, rows]) => [key, Array.isArray(rows) ? unordered(rows) : rows]))
+  return view
+}
+
+function boundViews(views: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(views).map(([path, view]) => [path, unordered(view)]))
+}
+
 const labels: Record<string, string> = { '/cluster/sdn/zones': 'zones', '/cluster/sdn/vnets': 'VNets', [subnets]: 'subnets', '/cluster/sdn/controllers': 'controllers',
   '/cluster/sdn/fabrics/all': 'fabrics and fabric nodes', '/cluster/sdn/fabrics/fabric': 'fabrics', '/cluster/sdn/fabrics/node': 'fabric nodes',
   '/cluster/sdn/prefix-lists': 'prefix lists', '/cluster/sdn/route-maps/entries': 'route-map entries' }
@@ -117,7 +129,7 @@ export async function prepareSdn(credentials: Credentials, contract: Contract, v
     const views = await pendingViews(credentials, contract.release)
     if (Object.values(views).some(view => pendingRows(view).length)) throw new Failure('SDN_PENDING', 'A visible SDN view has pending changes. The lock is taken only when nothing is pending.',
       'Inspect the pending views privately and resolve those changes before previewing the lock again.')
-    return { binding: { sdnViews: views }, warnings: [] }
+    return { binding: { sdnViews: boundViews(views) }, warnings: [] }
   }
   const session = lockSession(journal, credentials.origin, String(values['lock-token']))
   const sent = (await journal.session(session)).filter(record => record.status !== 'preview')
@@ -134,7 +146,7 @@ export async function prepareSdn(credentials: Credentials, contract: Contract, v
     if (!binding.object) {
       const views = await pendingViews(credentials, contract.release)
       const { discard, warnings } = discardPlan(views)
-      return { binding: { sdnSession: records, sdnViews: views }, session, records, discard, warnings,
+      return { binding: { sdnSession: records, sdnViews: boundViews(views) }, session, records, discard, warnings,
         note: `The SDN lock is STILL HELD. Release it with proxmox-axi delete /cluster/sdn/lock --body-file <request file with the same lock-token SecretRef> --preview, then the same command with --confirm and the confirmation it prints. IPAM was not rolled back${discard.ipamSubnets.length ? `, so the subnets that the private preview plan lists (${discard.ipamSubnets.length} in total) may differ from IPAM` : ''}.` }
     }
     const plan = await planEdit(credentials, contract, values, binding.object)

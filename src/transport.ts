@@ -94,9 +94,9 @@ export async function executeRequest(credentials: Credentials, wirePath: string,
     req.end(options.body)
   })
   let value: unknown
-  try { value = JSON.parse(body) } catch { throw invalidResponse() }
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('data' in value)) throw invalidResponse()
-  if ('total' in value && (!Number.isSafeInteger(value.total) || Number(value.total) < 0 || (Array.isArray(value.data) && Number(value.total) < value.data.length))) throw invalidResponse()
+  try { value = JSON.parse(body) } catch { throw invalidEnvelope() }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('data' in value)) throw invalidEnvelope()
+  if ('total' in value && (!Number.isSafeInteger(value.total) || Number(value.total) < 0 || (Array.isArray(value.data) && Number(value.total) < value.data.length))) throw invalidEnvelope()
   const data: unknown = value.data
   return options.envelope ? value : data
 }
@@ -108,6 +108,10 @@ export async function readVersion(credentials: Credentials, wirePath: string): P
   const fields = data as Record<string, unknown>
   if (operation.requiredResponseFields.some(field => typeof fields[field] !== 'string' || !fields[field])) throw invalidResponse()
   return fields as Record<string, string>
+}
+
+function invalidEnvelope(): Failure {
+  return new Failure('INVALID_RESPONSE', 'The response is not a JSON object with a data field.', 'Check the response against the selected vendor contract.')
 }
 
 function invalidResponse(): Failure {

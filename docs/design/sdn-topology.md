@@ -291,6 +291,8 @@ The owner accepts this risk.
 ### Permission refusals
 
 A 403 from Proxmox ends the operation as a failure without a retry.
+A 400 or 401 does the same, because Proxmox checks authentication, parameters and the route permission before the handler runs.
+For each of the three the error says that nothing was changed.
 The error names the privilege and path that the vendored contract documents for that route, for example `SDN.Allocate` on `/sdn` for apply.
 When a gate needs a read that Proxmox denies, such as a node dry-run, a node network read or a guest config read, the preview is refused and names that read and the privilege it needs.
 A denied read is never treated as empty.
@@ -345,6 +347,10 @@ These follow from `src/writes.ts`, `src/private-results.ts` and `src/journal.ts`
   A response or frame over the limit is refused with `OUTPUT_LIMIT` before anything is delivered, and nothing is truncated or split.
   A cluster whose single view exceeds the limit cannot be previewed or applied by this tool.
 
+Proxmox lists some collections in hash order, fabrics for example, so two equal answers can come in a different order.
+A bound pending view therefore compares its rows as a set, sorted by their canonical JSON.
+The content of each row keeps its order, because route-map and prefix-list entries have a meaning in their order.
+
 ## Protected output
 
 Zone, VNet and subnet configurations, pending views and dry-run diffs are private and use the existing private result channel.
@@ -374,7 +380,8 @@ The tool never retries and never runs recovery mutations automatically.
 `lock_sdn_config` in `SDN.pm` dies with `invalid lock token provided!` before it runs the operation, and the lock handler dies with `configuration has pending changes` before it creates a token (`API/SDN.pm:161-170`).
 Each handler adds its own prefix, such as `could not acquire lock for SDN config: ` or `could not release lock: `, and Perl appends ` at <file> line <n>.`.
 The message reaches the JSON `message` with its trailing newline, and its first line becomes the HTTP 500 status line.
-The tool matches only this exact shape with the prefix of the operation it sent, records the operation as `failed`, and prints its own fixed message:
+The tool matches only this exact shape with the prefix of the operation it sent, in the `message` of a complete JSON body, records the operation as `failed`, and prints its own fixed message.
+The status line alone never proves a refusal, so a body that is missing, cut, not JSON or without that message leaves the outcome uncertain:
 
 | Refusal | Code | Meaning |
 | --- | --- | --- |
@@ -398,7 +405,7 @@ A subnet delete has no such refusal besides the lock token, and `cannot delete s
 Every uncertain subnet outcome says that IPAM may already differ.
 pve-common is read at `defd246`, its head when the pve-manager pin was made.
 
-Every other HTTP 500, a timeout and a broken connection stay uncertain.
+Every other HTTP 500, a timeout, a broken connection and a malformed answer stay uncertain.
 When no lock is held, `lock_sdn_config` accepts any token, so a successful release does not prove that its token held the lock, and the result says so.
 
 ### Lost responses

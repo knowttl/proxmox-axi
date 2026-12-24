@@ -231,8 +231,11 @@ export async function writeOperation(credentials: Credentials, initial: Contract
     }
     if (error instanceof Failure && [400, 401, 403].includes(error.httpStatus ?? 0)) {
       await saveOutcome({ status: 'failed', children: call.children.map(notSent) })
-      const privilege = error.httpStatus === 403 && call.contract.policy.stateBinding?.kind === 'sdn' ? documentedPrivilege(call.contract) : undefined
-      throw privilege ? new Failure(error.code, `${error.message} The vendored contract documents ${privilege}.`, error.next, error.exitCode, error.httpStatus) : error
+      if (call.contract.policy.stateBinding?.kind !== 'sdn') throw error
+      // Proxmox checks authentication, parameters and the route permission before the SDN handler runs.
+      const privilege = error.httpStatus === 403 ? documentedPrivilege(call.contract) : undefined
+      throw new Failure(error.code, `${error.message} Proxmox refused the request before the handler ran, so nothing was changed.${privilege ? ` The vendored contract documents ${privilege}.` : ''}`,
+        error.next, error.exitCode, error.httpStatus)
     }
     await saveOutcome({ status: 'uncertain' })
     throw new Failure(error instanceof Failure && error.code === 'DELIVERY_UNCERTAIN' ? 'DELIVERY_UNCERTAIN' : 'WRITE_UNCERTAIN',

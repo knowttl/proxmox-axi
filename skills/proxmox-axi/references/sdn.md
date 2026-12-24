@@ -137,7 +137,8 @@ The preview delivers privately every visible pending entry by view and the visib
 When nothing visible is pending, the rollback is still allowed, because hidden changes may still be discarded.
 IPAM is not rolled back, so IPAM entries can differ from the restored subnets and a later subnet delete can fail.
 The result is a success only when no visible pending change remains, and it names the release command.
-`SDN_LOCK_NOT_HELD`, `SDN_LOCK_TOKEN_REJECTED` and a 403 change nothing.
+`SDN_LOCK_NOT_HELD`, `SDN_LOCK_TOKEN_REJECTED`, a 400, a 401 and a 403 change nothing, because Proxmox refuses them before the handler runs, and the error says so.
+A token refusal counts only when a complete JSON body carries it, never the status line alone.
 A lost answer, any other provider error and a visible pending change afterwards are uncertain, may have restored only some files, and are never retried.
 
 Apply remains refused, including through batches.

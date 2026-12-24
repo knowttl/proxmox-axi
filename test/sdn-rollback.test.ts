@@ -28,13 +28,16 @@ test('SDN rollback under the held lock discards every pending change and keeps t
   await writeFile(caFile, await readFile(new URL('../../test/fixtures/localhost-cert.pem', import.meta.url)), { mode: 0o600 })
   const store = () => Object.fromEntries(Object.keys(kinds).map(kind => [kind, new Map<string, Row>()])) as Record<Kind, Map<string, Row>>
   const fake = { held: undefined as string | undefined, running: store(), config: store(), hidden: new Set<string>(),
-    mode: 'normal' as 'normal' | 'lost' | 'partial' | 'stays' | 'forbidden', reply: undefined as string | undefined }
+    mode: 'normal' as 'normal' | 'lost' | 'partial' | 'stays' | 'forbidden' | 'status-only' | 'bad-request' | 'unauthorized' | 'malformed', reply: undefined as string | undefined }
   const minted: string[] = []
   const requests: { method: string, path: string, body: string }[] = []
   // A simplified pending_config: running values, a state, and the staged values that differ under pending. An unchanged object has neither.
-  const pendingView = (kind: Kind, filter: (row: Row) => boolean = () => true) => {
+  // Proxmox lists fabrics in hash order, so each read returns them in the other order.
+  let fabricReads = 0
+  const order = (shuffle: boolean, names: string[]) => shuffle && fabricReads++ % 2 ? names.reverse() : names
+  const pendingView = (kind: Kind, filter: (row: Row) => boolean = () => true, shuffle = false) => {
     const running = fake.running[kind], current = fake.config[kind], key = kinds[kind]
-    return [...new Set([...running.keys(), ...current.keys()])].filter(name => !fake.hidden.has(name)).sort().map(name => {
+    return order(shuffle, [...new Set([...running.keys(), ...current.keys()])].filter(name => !fake.hidden.has(name)).sort()).map(name => {
       const before = running.get(name), after = current.get(name)
       if (!after) return { [key]: name, ...before, state: 'deleted', pending: {} }
       if (!before) return { [key]: name, ...after, state: 'new', pending: after }
@@ -64,6 +67,10 @@ test('SDN rollback under the held lock discards every pending change and keeps t
       }
       if (route === rollback && request.method === 'POST') {
         if (fake.mode === 'forbidden') return send(403, { message: 'Permission check failed (/sdn, SDN.Allocate)' })
+        if (fake.mode === 'bad-request') return send(400, { errors: { 'lock-token': 'value does not match the regex pattern' } })
+        if (fake.mode === 'unauthorized') return send(401, {})
+        // The status line names the token refusal, but no JSON body confirms it.
+        if (fake.mode === 'status-only') return response.writeHead(500, tokenRefusal.split('\n')[0], { 'Content-Type': 'application/json' }).end('not json')
         if (fake.held && form.get('lock-token') !== fake.held) return refuse(tokenRefusal)
         if (fake.reply) return refuse(fake.reply)
         // API/SDN.pm rollback writes each file from the running configuration in turn.
@@ -74,6 +81,7 @@ test('SDN rollback under the held lock discards every pending change and keeps t
         }
         if (form.get('release-lock') !== '0') fake.held = undefined
         if (fake.mode === 'lost') return response.destroy()
+        if (fake.mode === 'malformed') return response.writeHead(200, { 'Content-Type': 'application/json' }).end('not json')
         return send(200, { data: null })
       }
       if (request.method !== 'GET' || url.searchParams.get('pending') !== '1') return send(404, {})
@@ -81,7 +89,7 @@ test('SDN rollback under the held lock discards every pending change and keeps t
       if (vnetSubnets) return send(200, { data: pendingView('subnets', row => row.vnet === vnetSubnets[1]) })
       const view = ({ '/cluster/sdn/zones': 'zones', '/cluster/sdn/vnets': 'vnets', '/cluster/sdn/controllers': 'controllers', '/cluster/sdn/fabrics/fabric': 'fabrics',
         '/cluster/sdn/prefix-lists': 'prefix-lists', '/cluster/sdn/route-maps/entries': 'route-maps' } as Record<string, Kind>)[route]
-      if (view) return send(200, { data: pendingView(view) })
+      if (view) return send(200, { data: pendingView(view, undefined, route === '/cluster/sdn/fabrics/fabric') })
       if (route === '/cluster/sdn/fabrics/all') return send(200, { data: { fabrics: pendingView('fabrics'), nodes: [] } })
       return send(200, { data: [] })
     })
@@ -136,6 +144,7 @@ test('SDN rollback under the held lock discards every pending change and keeps t
     fake.running.vnets.set('vneta', { type: 'vnet', zone: 'zones' })
     fake.running.subnets.set('zones-192.0.2.0-24', { type: 'subnet', vnet: 'vneta', gateway: '192.0.2.1' })
     fake.running.controllers.set('ctla', { type: 'bgp', asn: 65000 })
+    fake.running.fabrics.set('fabx', { protocol: 'openfabric', redistribute: [] }).set('faby', { protocol: 'ospf', redistribute: [] })
   }
   // Every case starts with nothing pending, so the lock is granted, then stages its own pending changes.
   const reset = async (staging: () => void = () => {}) => {
@@ -168,6 +177,8 @@ test('SDN rollback under the held lock discards every pending change and keeps t
     assert.deepEqual(plan.pending['/cluster/sdn/vnets/{vnet}/subnets'].map((row: Row) => [row.subnet, row.state]), [['zones-192.0.2.0-24', 'deleted']])
     assert.deepEqual(plan.pending['/cluster/sdn/controllers'].map((row: Row) => [row.controller, row.state]), [['ctla', 'changed']])
     assert.equal(plan.pending['/cluster/sdn/fabrics/fabric'].length, 1)
+    // The lock and this rollback were confirmed although each read listed the applied fabrics in another order.
+    assert.ok(fabricReads >= 4)
     assert.deepEqual(plan.ipamSubnets, ['zones-192.0.2.0-24'])
     const messages = warnings(preview)
     assert.ok(messages.includes('VISIBLE PENDING CHANGES, delivered privately, are discarded: zones 1, VNets 1, controllers 1, fabrics and fabric nodes 1, fabrics 1, fabric nodes 0, ' +
@@ -216,7 +227,8 @@ test('SDN rollback under the held lock discards every pending change and keeps t
     assert.equal(errorCode(await command('create', rollback, ref, ['--preview'])), 'SDN_LOCK_NOT_HELD')
     assert.deepEqual(mutations(from), [])
 
-    for (const [label, change, code] of [['another holder', () => { fake.held = randomUUID() }, 'SDN_LOCK_TOKEN_REJECTED'], ['permission', () => { fake.mode = 'forbidden' }, 'PERMISSION_DENIED']] as const) {
+    for (const [label, change, code] of [['another holder', () => { fake.held = randomUUID() }, 'SDN_LOCK_TOKEN_REJECTED'], ['permission', () => { fake.mode = 'forbidden' }, 'PERMISSION_DENIED'],
+      ['bad request', () => { fake.mode = 'bad-request' }, 'HTTP_ERROR'], ['unauthorized', () => { fake.mode = 'unauthorized' }, 'AUTH_REQUIRED']] as const) {
       ref = await reset(stageChanges)
       const preview = await command('create', rollback, ref, ['--preview'])
       assert.equal(preview.code, 0, JSON.stringify(preview.value))
@@ -225,7 +237,8 @@ test('SDN rollback under the held lock discards every pending change and keeps t
       const refused = await command('create', rollback, ref, ['--confirm', preview.value.confirmation])
       assert.equal(errorCode(refused), code, `${label}: ${JSON.stringify(refused.value)}`)
       if (code === 'PERMISSION_DENIED') assert.ok(message(refused).endsWith('The vendored contract documents SDN.Allocate on /sdn.'), message(refused))
-      else assert.match(message(refused), /Nothing was changed or released\.$/)
+      else if (code === 'SDN_LOCK_TOKEN_REJECTED') assert.match(message(refused), /Nothing was changed or released\.$/)
+      else assert.ok(message(refused).includes('Proxmox refused the request before the handler ran, so nothing was changed.'), message(refused))
       assert.equal((await show(preview.value.id)).status, 'failed')
       assert.equal(mutations(from).length, 1)
       assert.equal(same(), false, label)
@@ -261,6 +274,7 @@ test('SDN rollback under the held lock discards every pending change and keeps t
   await t.test('a partial rollback, a lost answer, other provider text and a change still pending afterwards stay uncertain and say the lock is still held', async () => {
     for (const [label, setup] of [
       ['partial', () => { fake.mode = 'partial' }], ['lost', () => { fake.mode = 'lost' }], ['still pending', () => { fake.mode = 'stays' }],
+      ['token refusal in the status line only', () => { fake.mode = 'status-only' }], ['malformed answer', () => { fake.mode = 'malformed' }],
       ['other provider text', () => { fake.reply = 'could not rollback SDN configuration: something else went wrong\n' }],
       ['token refusal of another operation', () => { fake.reply = 'could not acquire lock for SDN config: invalid lock token provided! at /usr/share/perl5/PVE/Network/SDN.pm line 305.\n' }],
     ] as const) {
@@ -272,6 +286,7 @@ test('SDN rollback under the held lock discards every pending change and keeps t
       const result = await command('create', rollback, ref, ['--confirm', preview.value.confirmation])
       assert.equal(errorCode(result), 'WRITE_UNCERTAIN', `${label}: ${JSON.stringify(result.value)}`)
       assert.ok(message(result).endsWith(uncertainNote), `${label}: ${message(result)}`)
+      assert.equal(message(result).includes('Version'), false, `${label}: ${message(result)}`)
       assert.match(String((result.value.help as string[])[0]), /do not repeat the mutation/)
       assert.equal(mutations(from).length, 1, label)
       assert.equal((await show(preview.value.id)).status, 'uncertain', label)

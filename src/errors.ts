@@ -24,7 +24,8 @@ export function httpFailure(status: number, operation: 'Request' | 'Transfer'): 
 
 // pve-network lock_sdn_config dies before running the operation, and the lock handler dies before creating a token.
 // The zone, VNet and subnet handlers raise these inside the locked step before they write the configuration or call IPAM.
-// Perl appends the source location to a message without a newline, the JSON message keeps its newline and the status line keeps only the first line.
+// Perl appends the source location to a message without a newline, and the JSON message keeps its newline.
+// Only a complete JSON body with that message proves a refusal. The status line alone, or a missing, cut or other body, leaves the outcome uncertain.
 // A parameter exception is stringified by lock_sdn_domain into its status line and one line per field, so its status line alone matches nothing.
 const sdnId = '[A-Za-z][A-Za-z0-9]{1,7}', perl = (file: string) => ` at /usr/share/perl5/PVE/${file.replaceAll('.', '\\.')} line [0-9]{1,6}\\.`
 const address = '[0-9A-Fa-f.:]{2,45}', subnetId = `${sdnId}-${address}-[0-9]{1,3}`
@@ -56,24 +57,18 @@ function lockRefusal(status: number, message: unknown): Failure['lockRefusal'] {
 
 export async function responseFailure(response: IncomingMessage, operation: 'Request' | 'Transfer', results: PrivateResults): Promise<Failure> {
   const failure = httpFailure(response.statusCode ?? 0, operation)
-  const refusal = lockRefusal(response.statusCode ?? 0, response.statusMessage)
-  if (refusal) failure.lockRefusal = refusal
   const chunks: Buffer[] = []
   let bytes = 0
   try {
     for await (const chunk of response) {
       bytes += chunk.length
       if (bytes > 65536) {
-        // An oversized body is never read, so it cannot confirm a refusal from the status line.
         response.destroy()
-        delete failure.lockRefusal
         return failure
       }
       chunks.push(Buffer.from(chunk))
     }
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    // A JSON body decides alone, so a refusal is kept only when its own message carries it.
-    if (typeof (body as { message?: unknown } | null)?.message !== 'string') delete failure.lockRefusal
     if (!body || typeof body !== 'object' || Array.isArray(body)) return failure
     results.registerMinted(body)
     const { message: bodyMessage, errors } = body as { message?: unknown, errors?: unknown }
@@ -83,7 +78,6 @@ export async function responseFailure(response: IncomingMessage, operation: 'Req
     if (typeof bodyMessage === 'string') {
       const refusal = lockRefusal(response.statusCode ?? 0, bodyMessage)
       if (refusal) failure.lockRefusal = refusal
-      else delete failure.lockRefusal
     }
     const hints: string[] = []
     if (typeof message === 'string') {
