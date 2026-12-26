@@ -1,4 +1,4 @@
-import type { VendorResponse } from './acceptance.ts'
+import type { VendorResponse } from './acceptance-types.ts'
 import type { Contract } from '../src/contract.ts'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
