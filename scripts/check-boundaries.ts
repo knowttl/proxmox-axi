@@ -49,10 +49,18 @@ function parseEdges(root: string, file: string, text: string): Edge[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS)
   const edges: Edge[] = []
   const visit = (node: ts.Node) => {
-    let specifierNode: ts.Expression | undefined
-    if (ts.isImportDeclaration(node)) specifierNode = node.moduleSpecifier
-    else if (ts.isExportDeclaration(node)) specifierNode = node.moduleSpecifier
-    if (specifierNode && ts.isStringLiteral(specifierNode)) {
+    let specifierNode: ts.StringLiteralLike | undefined
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifierNode = node.moduleSpecifier
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifierNode = node.moduleSpecifier
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length >= 1) {
+      const arg = node.arguments[0]!
+      if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) specifierNode = arg
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      specifierNode = node.argument.literal
+    }
+    if (specifierNode) {
       const target = resolveRelativeImport(root, file, specifierNode.text)
       if (target) {
         const { line } = source.getLineAndCharacterOfPosition(specifierNode.getStart(source))

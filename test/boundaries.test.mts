@@ -99,3 +99,38 @@ test('boundary checker enforces 1000-code-line ceiling excluding blank lines and
     assert.match(failed.stderr, /src\/over-limit\.ts:1: max-code-lines: src\/over-limit\.ts has 1001 code lines \(limit 1000\)/)
   })
 })
+
+for (const { label, importExpr } of [
+  { label: 'dynamic import string literal', importExpr: (spec: string) => `export const load = () => import('${spec}')\n` },
+  { label: 'dynamic import template literal', importExpr: (spec: string) => `export const load = () => import(\`${spec}\`)\n` },
+  { label: 'import type query', importExpr: (spec: string) => `export type Ref = import('${spec}').T\n` },
+]) {
+  test(`boundary checker enforces no-cycle, leaf-module, and no-src-imports-non-src for ${label}`, async () => {
+    await withFixture({
+      'src/a.ts': importExpr('./b.js'),
+      'src/b.ts': "import { load } from './a.js'\nexport type T = typeof load\n",
+    }, async root => {
+      const result = await runChecker(root)
+      assert.equal(result.code, 1)
+      assert.match(result.stderr, /no-cycle: import cycle src\/a\.ts -> src\/b\.ts -> src\/a\.ts/)
+    })
+
+    await withFixture({
+      'src/errors.ts': importExpr('./hosted.js'),
+      'src/hosted.ts': 'export type T = true\n',
+    }, async root => {
+      const result = await runChecker(root)
+      assert.equal(result.code, 1)
+      assert.match(result.stderr, /src\/errors\.ts:1: leaf-module:/)
+    })
+
+    await withFixture({
+      'src/cli.ts': importExpr('../scripts/helper.ts'),
+      'scripts/helper.ts': 'export type T = number\n',
+    }, async root => {
+      const result = await runChecker(root)
+      assert.equal(result.code, 1)
+      assert.match(result.stderr, /src\/cli\.ts:1: no-src-imports-non-src:/)
+    })
+  })
+}
