@@ -1,4 +1,4 @@
-import type { Expected, RunCase, Vendor } from './acceptance.ts'
+import type { Expected, RunCase, Vendor } from './acceptance-types.ts'
 import type { retainedReads as Reads } from './read-cases.ts'
 import assert from 'node:assert/strict'
 import { retainedReads } from './read-cases.ts'

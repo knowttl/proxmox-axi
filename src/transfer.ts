@@ -9,8 +9,8 @@ import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
 import type { Credentials } from './credentials.js'
 import { buildPath, type Contract } from './contract.js'
-import { authorization, trustedSocket } from './transport.js'
-import { Failure, responseFailure } from './errors.js'
+import { authorization, responseFailure, trustedSocket } from './transport.js'
+import { Failure } from './errors.js'
 
 export interface TransferOptions {
   formatter: string

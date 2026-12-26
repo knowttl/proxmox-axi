@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http'
 import assert from 'node:assert/strict'
 import { createServer, get } from 'node:http'
 import test from 'node:test'
-import { responseFailure } from '../dist/errors.js'
+import { responseFailure } from '../dist/transport.js'
 import { PrivateResults } from '../dist/private-results.js'
 
 const permission = 'Permission check failed (/, Pool.Allocate)'
